@@ -684,11 +684,11 @@ test("codex tool surface stays compact without dropping capabilities", async (t)
     (sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool), "utf8"),
     0,
   );
-  // Explicit workflow IDs, observed goal evidence and the continuity UI add
-  // bounded optional fields and the explicit host-management entrypoint;
+  // Explicit workflow IDs, observed goal evidence, the host-management output
+  // schema and the continuity UI add bounded optional fields;
   // Keep the surface compact while allowing one bounded external-MCP proxy
   // entry point without flattening every remote tool into the host schema.
-  assert.ok(totalBytes <= 23_500, `Codex+Serena+workflow tool schema grew to ${totalBytes} bytes`);
+  assert.ok(totalBytes <= 24_200, `Codex+Serena+workflow tool schema grew to ${totalBytes} bytes`);
   const opened = structuredContent(await callOpen(context.client, context.project));
   const semanticResponse = await context.client.callTool({
     name: "semantic_code",
@@ -1489,9 +1489,16 @@ test("HTTP endpoint serves modern MCP and stateless legacy clients", async (t) =
   );
   assert.equal(listed.status, 200, await listed.clone().text());
   const listBody = await listed.json() as {
-    result?: { tools?: Array<{ name?: string }> };
+    result?: { tools?: Array<{ name?: string; annotations?: Record<string, unknown> }> };
   };
   assert.ok(listBody.result?.tools?.some((tool) => tool.name === "open_workspace"));
+  const standardTools = new Map(listBody.result?.tools?.map((tool) => [tool.name, tool]) ?? []);
+  for (const name of ["read", "open_workspace", "open_host", "process_status"]) {
+    const annotations = standardTools.get(name)?.annotations;
+    assert.equal(annotations?.readOnlyHint, true, name);
+    assert.equal(annotations?.destructiveHint, false, name);
+    assert.equal(annotations?.openWorldHint, false, name);
+  }
 
   const called = await postModernMcp(
     localBaseUrl,
@@ -1577,6 +1584,61 @@ test("HTTP endpoint serves modern MCP and stateless legacy clients", async (t) =
   assert.ok(handlerReturned.length > 0, "MCP handler completion must be separately observable");
   assert.ok(finished.some((entry) => entry.method === "POST" && entry.status === 200));
   assert.ok(finished.every((entry) => ["json", "sse", "unknown"].includes(entry.responseMode ?? "unknown")));
+});
+
+test("Gemini client metadata selects the per-request compatibility profile without changing ChatGPT output", async (t) => {
+  const { root, localBaseUrl, accessToken } = await httpServerFixture(t, "synrex-gemini-profile-http-");
+  const geminiListResponse = await postModernMcp(localBaseUrl, accessToken, "tools/list", {}, "Gemini");
+  assert.equal(geminiListResponse.status, 200, await geminiListResponse.clone().text());
+  const geminiList = await geminiListResponse.json() as { result?: { tools?: Array<{ name?: string; annotations?: Record<string, unknown>; inputSchema?: any; outputSchema?: any }> } };
+  const geminiTools = geminiList.result?.tools ?? [];
+  const byName = new Map(geminiTools.map((tool) => [tool.name, tool]));
+  for (const name of ["read", "semantic_code", "show_changes", "workflow_status", "task_get", "task_wait", "process_status", "open_workspace", "open_host"]) {
+    const a = byName.get(name)?.annotations;
+    assert.equal(a?.readOnlyHint, true, name);
+    assert.equal(a?.destructiveHint, false, name);
+    assert.equal(a?.openWorldHint, false, name);
+  }
+  for (const name of ["workflow_open", "workflow_checkpoint", "task_update", "project"]) {
+    const a = byName.get(name)?.annotations;
+    assert.equal(a?.readOnlyHint, false, name);
+    assert.equal(a?.destructiveHint, false, name);
+    assert.equal(a?.openWorldHint, false, name);
+  }
+  for (const name of ["apply_patch", "semantic_edit", "task_cancel"]) {
+    const a = byName.get(name)?.annotations;
+    assert.equal(a?.readOnlyHint, false, name);
+    assert.equal(a?.destructiveHint, true, name);
+    assert.equal(a?.openWorldHint, false, name);
+  }
+  for (const name of ["exec_command", "write_stdin", "mcp_mount"]) {
+    const a = byName.get(name)?.annotations;
+    assert.equal(a?.readOnlyHint, false, name);
+    assert.equal(a?.destructiveHint, true, name);
+    assert.equal(a?.openWorldHint, true, name);
+  }
+  assert.equal(byName.get("project")?.inputSchema?.properties?.args?.type, "string");
+  assert.equal(byName.get("task_update")?.inputSchema?.properties?.inputResponses?.type, "string");
+  assert.doesNotMatch(JSON.stringify(geminiTools), /"anyOf"|9007199254740991|9\.00719925474099e\+15/);
+  assert.ok(byName.get("open_host")?.outputSchema);
+
+  const geminiOpenResponse = await postModernMcp(localBaseUrl, accessToken, "tools/call", {
+    name: "open_workspace", arguments: { path: root },
+  }, "Gemini");
+  assert.equal(geminiOpenResponse.status, 200, await geminiOpenResponse.clone().text());
+  const geminiOpen = (await geminiOpenResponse.json() as any).result;
+  assert.equal(geminiOpen.content.length, 1);
+  assert.equal(geminiOpen.content[0].type, "text");
+  assert.ok(geminiOpen.structuredContent.workspaceId);
+  assert.ok(geminiOpen.content[0].text.includes(JSON.stringify(geminiOpen.structuredContent)));
+
+  const chatgptOpenResponse = await postModernMcp(localBaseUrl, accessToken, "tools/call", {
+    name: "open_workspace", arguments: { path: root },
+  });
+  assert.equal(chatgptOpenResponse.status, 200, await chatgptOpenResponse.clone().text());
+  const chatgptOpen = (await chatgptOpenResponse.json() as any).result;
+  assert.ok(chatgptOpen.structuredContent.workspaceId);
+  assert.doesNotMatch(chatgptOpen.content[0].text, /Structured result \(JSON\):/);
 });
 
 test("HTTP tracing starts before body upload, covers auth and parser failures", async (t) => {
@@ -1951,6 +2013,7 @@ function postModernMcp(
   accessToken: string | undefined,
   method: string,
   params: Record<string, unknown>,
+  clientInfoName = "devspace-modern-http-test",
 ): Promise<Response> {
   const mcpName = typeof params.name === "string"
     ? params.name
@@ -1977,7 +2040,7 @@ function postModernMcp(
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientCapabilities": {},
           "io.modelcontextprotocol/clientInfo": {
-            name: "devspace-modern-http-test",
+            name: clientInfoName,
             version: "1.0.0",
           },
         },

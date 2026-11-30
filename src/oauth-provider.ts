@@ -126,6 +126,12 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     return this.oauthStore.getClient(clientId)?.client_name;
   }
 
+  isGoogleConnectedAppClient(clientId: string): boolean {
+    const client = this.oauthStore.getClient(clientId);
+    return Boolean(client && client.redirect_uris.length > 0
+      && client.redirect_uris.every((uri) => isGoogleConnectedAppRedirectUri(String(uri))));
+  }
+
   constructor(
     private readonly config: OAuthConfig,
     resourceServerUrl: URL,

@@ -4,9 +4,61 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { McpRegistrationTarget } from "../mcp-modern-server.js";
+import { withGeminiMcpProfile } from "../gemini-mcp-profile.js";
 import { MultiNodeRouter, type NodeTransport } from "./router.js";
 import { withMultiNodeRouting } from "./mcp-routing.js";
 import { SqliteControlPlaneStore } from "./store.js";
+
+test("Gemini response flattening runs after multi-node routing and preserves coordinator handles", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "synrex-gemini-route-"));
+  const store = new SqliteControlPlaneStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const local = store.ensureLocalNode({
+    alias: "local", platform: { os: "linux", arch: "x64" },
+    capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: ["/local"] },
+  });
+  const remote = store.registerRemoteNode({
+    id: "node_gemini_remote", alias: "gateway", platform: { os: "linux", arch: "x64" },
+    capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: ["/remote"],
+      toolContracts: { open_workspace: 1, exec_command: 1 } },
+  });
+  const router = new MultiNodeRouter(store, { async call(_nodeId, call) {
+    return call.name === "open_workspace"
+      ? { content: [{ type: "text", text: "Opened remote workspace." }], structuredContent: { workspaceId: "ws_remote", root: "/remote", mode: "checkout" } }
+      : { content: [{ type: "text", text: "Remote command started." }], structuredContent: { taskId: "task_remote", running: true } };
+  } }, local.id);
+  const handlers = new Map<string, (input: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>>();
+  const target: McpRegistrationTarget = {
+    registerTool: ((name: string, _definition: unknown, handler: (...args: any[]) => Promise<unknown>) => {
+      handlers.set(name, handler as (input: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>); return {};
+    }) as unknown as McpRegistrationTarget["registerTool"],
+    registerResource: (() => ({})) as unknown as McpRegistrationTarget["registerResource"],
+  };
+  // Match production composition: Gemini wraps the local target, then the
+  // coordinator's routing wrapper dispatches before Gemini serializes results.
+  const profiled = withGeminiMcpProfile(target);
+  const routed = withMultiNodeRouting(profiled, { router, store, localNodeId: local.id });
+  for (const name of ["open_host", "open_workspace", "exec_command"]) {
+    (routed.registerTool as any)(name, {}, async () => { throw new Error("unexpected local execution"); });
+  }
+  for (const name of ["open_host", "open_workspace"]) {
+    const opened = await handlers.get(name)!({ node: "gateway", ...(name === "open_workspace" ? { path: "/remote" } : {}) }, {}) as {
+      content: Array<{ type: string; text: string }>;
+      structuredContent: Record<string, unknown>;
+    };
+    assert.equal(opened.content.length, 1);
+    assert.equal(opened.content[0].type, "text");
+    assert.match(opened.content[0].text, /Execution node: gateway/);
+    assert.ok(opened.content[0].text.includes(JSON.stringify(opened.structuredContent)));
+    assert.equal(store.resolveWorkspace(String(opened.structuredContent.workspaceId))?.nodeId, remote.id);
+    const command = await handlers.get("exec_command")!({ workspaceId: opened.structuredContent.workspaceId, cmd: "echo test" }, {}) as {
+      content: Array<{ type: string; text: string }>;
+      structuredContent: Record<string, unknown>;
+    };
+    assert.equal(command.content.length, 1);
+    assert.ok(command.content[0].text.includes(JSON.stringify(command.structuredContent)));
+  }
+});
 
 test("open_host selects an explicit online node without a caller-supplied workspace path", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "synrex-open-host-"));

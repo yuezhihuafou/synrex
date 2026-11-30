@@ -419,4 +419,51 @@ test("Google Connected Apps DCR stays stable and completes the callback/token/MC
   });
   assert.equal(initialize.status, 200, await initialize.clone().text());
   assert.match(await initialize.text(), /"serverInfo"/);
+
+  // The stable Google Connected Apps OAuth registration selects Gemini's
+  // schema/result adapter on every stateless HTTP request. No separate public
+  // endpoint or Tunnel is involved.
+  const toolsList = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+  });
+  assert.equal(toolsList.status, 200, await toolsList.clone().text());
+  const listed = await parseMcpResponseJson(toolsList) as { result?: { tools?: Array<{ name?: string; annotations?: Record<string, unknown>; inputSchema?: any; outputSchema?: any }> } };
+  const tools = listed.result?.tools ?? [];
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  for (const name of ["read", "open_workspace", "process_status", "workflow_status", "task_get", "task_wait", "semantic_code", "show_changes", "open_host"]) {
+    const annotations = byName.get(name)?.annotations;
+    assert.equal(annotations?.readOnlyHint, true, name);
+    assert.equal(annotations?.destructiveHint, false, name);
+    assert.equal(annotations?.openWorldHint, false, name);
+  }
+  assert.equal(byName.get("project")?.annotations?.readOnlyHint, false);
+  assert.equal(byName.get("project")?.annotations?.destructiveHint, false);
+  assert.equal(byName.get("project")?.inputSchema?.properties?.args?.type, "string");
+  assert.equal(byName.get("task_update")?.inputSchema?.properties?.inputResponses?.type, "string");
+  assert.doesNotMatch(JSON.stringify(tools), /"anyOf"|9007199254740991|9\.00719925474099e\+15/);
+
+  const openedResponse = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {
+      name: "open_workspace", arguments: { path: root },
+    } }),
+  });
+  assert.equal(openedResponse.status, 200, await openedResponse.clone().text());
+  const openedPayload = await parseMcpResponseJson(openedResponse) as { result?: { content?: Array<{ type?: string; text?: string }>; structuredContent?: { workspaceId?: string } } };
+  const openedResult = openedPayload.result;
+  assert.equal(openedResult?.content?.length, 1);
+  assert.equal(openedResult?.content?.[0]?.type, "text");
+  assert.ok(openedResult?.structuredContent?.workspaceId);
+  assert.ok(openedResult?.content?.[0]?.text?.includes(JSON.stringify(openedResult.structuredContent)));
 });
+
+async function parseMcpResponseJson(response: Response): Promise<unknown> {
+  const body = await response.text();
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) return JSON.parse(body);
+  const data = body.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
+  assert.ok(data, `MCP event stream did not contain a data frame: ${body.slice(0, 500)}`);
+  return JSON.parse(data);
+}

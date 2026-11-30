@@ -70,7 +70,9 @@ import { CompletionMailbox, appendMailboxEvents, mailboxScope } from "./completi
 import { shutdownHttpServer } from "./server-shutdown.js";
 import { formatPathForPrompt } from "./skills.js";
 import { DEVSPACE_VERSION } from "./version.js";
-import { isCodexMcpClient, SYNREX_EXPLICIT_SELECTION_RULE } from "./mcp-client-policy.js";
+import { isCodexMcpClient, isGeminiMcpClient, SYNREX_EXPLICIT_SELECTION_RULE } from "./mcp-client-policy.js";
+import { explicitToolAnnotations } from "./mcp-tool-annotations.js";
+import { withGeminiMcpProfile } from "./gemini-mcp-profile.js";
 import { createWorkspaceStore } from "./workspace-store.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
@@ -472,6 +474,10 @@ function registerMcpSurface(
       inputSchema: {
         node: z.string().trim().min(1).describe("Explicit node alias or ID."),
       },
+      outputSchema: z.object({
+        workspaceId: z.string(),
+        root: z.string(),
+      }),
       annotations: { readOnlyHint: true },
     },
     async ({ node }) => {
@@ -1079,8 +1085,15 @@ function withTrackedToolHandlers(
     registerTool: ((...args: unknown[]) => {
       const toolName = typeof args[0] === "string" ? args[0] : "unknown";
       const handler = args.at(-1) as (...handlerArgs: unknown[]) => unknown;
+      const registrationArgs = args.slice(0, -1);
+      const definition = registrationArgs[1];
+      if (definition && typeof definition === "object" && !Array.isArray(definition)) {
+        const value = definition as Record<string, unknown>;
+        const annotations = explicitToolAnnotations(toolName, value.annotations);
+        if (annotations) registrationArgs[1] = { ...value, annotations };
+      }
       return (server.registerTool as (...callArgs: unknown[]) => unknown)(
-        ...args.slice(0, -1),
+        ...registrationArgs,
         async (...handlerArgs: unknown[]) => {
           const suppliedInput = handlerArgs[0] as { workspaceId?: unknown } | undefined;
           const extra = handlerArgs[1] as { _meta?: unknown } | undefined;
@@ -1430,20 +1443,48 @@ export function createServer(
     diagnostics.record("mcp_failed", { requestId: currentRequestLogContext()?.requestId });
     logEvent(config.logging, "error", "mcp_handler_error", modernMcpAdapterErrorLogFields(error));
   };
-  const mcpHandler = createMcpHandler(() => {
+  const mcpHandler = createMcpHandler(async ({ authInfo, requestInfo }) => {
+    const clientId = authInfo?.clientId;
+    const registeredName = typeof clientId === "string" ? oauthProvider.registeredClientName(clientId) : undefined;
+    const userAgent = requestInfo?.headers.get("user-agent") ?? undefined;
+    const googleConnectedApp = typeof clientId === "string" && oauthProvider.isGoogleConnectedAppClient(clientId);
+    let gemini = isGeminiMcpClient({ googleConnectedApp, registeredName, userAgent });
+    // Most clients are identified from their registered OAuth identity and do
+    // not need their request body parsed a second time. Read clientInfo only
+    // for unknown/generic clients so an explicit Gemini name also works.
+    if (!gemini && (!registeredName || !/^(?:ChatGPT|Claude|Codex|OpenAI)/i.test(registeredName))) {
+      let requestBody: unknown;
+      if (requestInfo && !requestInfo.bodyUsed) {
+        try { requestBody = await requestInfo.clone().json(); }
+        catch { requestBody = undefined; }
+      }
+      const params = requestBody && typeof requestBody === "object"
+        ? (requestBody as Record<string, unknown>).params : undefined;
+      const requestParams = params && typeof params === "object"
+        ? params as Record<string, unknown> : {};
+      const requestMeta = requestParams._meta && typeof requestParams._meta === "object"
+        ? requestParams._meta as Record<string, unknown> : {};
+      const clientInfoValue = requestMeta["io.modelcontextprotocol/clientInfo"] ?? requestParams.clientInfo;
+      const clientInfo = clientInfoValue && typeof clientInfoValue === "object"
+        ? clientInfoValue as Record<string, unknown> : {};
+      gemini = isGeminiMcpClient({ clientName: typeof clientInfo.name === "string" ? clientInfo.name : undefined });
+    }
     const adapter = createModernMcpServerAdapter(
       mcpServerInfo(),
       { instructions: serverInstructions(config, modernToolSurface) },
     );
+    const clientTarget = gemini
+      ? withGeminiMcpProfile(adapter.registrationTarget)
+      : adapter.registrationTarget;
     const target = nodeRouter
-      ? withMultiNodeRouting(adapter.registrationTarget, {
+      ? withMultiNodeRouting(clientTarget, {
           router: nodeRouter,
           store: controlPlaneStore,
           localNodeId: localNode.id,
           placementRules: config.cluster.placementRules,
           projectBindings: config.cluster.projectBindings,
         })
-      : adapter.registrationTarget;
+      : clientTarget;
     bindModernMcpSurface(target);
     return adapter.server;
   }, {

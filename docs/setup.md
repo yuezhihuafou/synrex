@@ -151,6 +151,17 @@ Protocol compatibility is automatic. Synrex serves MCP 2026-07-28 requests
 directly and handles older 2025-era clients statelessly on the same endpoint;
 there is no client-protocol setting to maintain.
 
+Google Gemini Connected Apps uses this same public origin and `/mcp` endpoint.
+It does not need a second Cloudflare Tunnel, hostname, Synrex service, or OAuth
+authority. Synrex recognizes Google's dedicated `user_bound_custom-mcp` OAuth
+registration and applies a Gemini-only Function Calling compatibility profile:
+structured tool results are also included in one text content block, and the
+advertised JSON Schemas avoid unsupported unions and empty dictionary schemas.
+Tool safety annotations are explicit for every client: read-only tools declare
+`readOnlyHint: true`, `destructiveHint: false`, and `openWorldHint: false`;
+mutating and external-command tools retain their destructive annotations.
+This profile changes protocol presentation, not filesystem or command authority.
+
 A Coding Agents-only setup skips this section.
 
 ## Start The Server
