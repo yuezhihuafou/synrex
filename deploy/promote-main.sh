@@ -167,7 +167,11 @@ log="$backup/qa.log"
 echo "PROMOTION_BUILDING candidate=$release_id current=${active_sha:0:12}"
 {
   echo '--- clean source / typecheck / build ---'
-  pnpm install --frozen-lockfile
+  # This block is followed by `||`, which disables Bash errexit for every
+  # nested command. Every release gate must fail explicitly; otherwise a
+  # failed architecture/typecheck/build step can be followed by a green test
+  # suite and accidentally produce a promotable package.
+  pnpm install --frozen-lockfile || { echo 'PROMOTION_BLOCKED frozen dependency install failed' >&2; exit 75; }
   if test -L node_modules || test "$(realpath node_modules)" != "$source_repo/node_modules"; then
     echo 'PROMOTION_BLOCKED package dependencies did not materialize inside the release checkout' >&2
     exit 75
@@ -175,35 +179,32 @@ echo "PROMOTION_BUILDING candidate=$release_id current=${active_sha:0:12}"
   # Worktrees may have been created with --ignore-scripts. A present JS
   # package is not proof its native PTY addon is loadable. Rebuild and smoke
   # before packaging node_modules into an immutable release.
-  pnpm rebuild node-pty
-  "$node" -e 'const p=require("node-pty");if(typeof p.spawn!=="function")process.exit(1)'
-  pnpm typecheck
-  pnpm build
-  test -f dist-console/monitor-app.html
-  test -f dist-console-server/console-monitor.js
-  pnpm release:source-check
-  pnpm architecture:check
+  pnpm rebuild node-pty || { echo 'PROMOTION_BLOCKED native node-pty rebuild failed' >&2; exit 75; }
+  "$node" -e 'const p=require("node-pty");if(typeof p.spawn!=="function")process.exit(1)' || { echo 'PROMOTION_BLOCKED native node-pty smoke failed' >&2; exit 75; }
+  pnpm typecheck || { echo 'PROMOTION_BLOCKED TypeScript typecheck failed' >&2; exit 75; }
+  pnpm build || { echo 'PROMOTION_BLOCKED production build failed' >&2; exit 75; }
+  test -f dist-console/monitor-app.html || { echo 'PROMOTION_BLOCKED Console client asset missing' >&2; exit 75; }
+  test -f dist-console-server/console-monitor.js || { echo 'PROMOTION_BLOCKED Console server asset missing' >&2; exit 75; }
+  pnpm release:source-check || { echo 'PROMOTION_BLOCKED release source provenance check failed' >&2; exit 75; }
+  pnpm architecture:check || { echo 'PROMOTION_BLOCKED architecture conformance failed; review and seal the approved intent before release' >&2; exit 75; }
   echo '--- regression ---'
-  python3 -m unittest discover -s tests -p 'test_node_test_summary.py'
+  python3 -m unittest discover -s tests -p 'test_node_test_summary.py' || { echo 'PROMOTION_BLOCKED test-summary parser tests failed' >&2; exit 75; }
   regression_log="$backup/regression.log"
-  pnpm exec tsx --test --test-concurrency=1 $(find src -name '*.test.ts' ! -name 'local-agent-pi-sandbox.test.ts' | sort) >"$regression_log" 2>&1
+  pnpm exec tsx --test --test-concurrency=1 $(find src -name '*.test.ts' ! -name 'local-agent-pi-sandbox.test.ts' | sort) >"$regression_log" 2>&1 || { echo "PROMOTION_BLOCKED full regression process failed; see $regression_log" >&2; exit 75; }
   cat "$regression_log"
   # Some tsx/Node combinations incorrectly return status 0 even when TAP
   # reports failed tests. Never accept the process exit alone as QA proof.
   # This block is part of an outer "||" condition, so shell errexit is not
   # reliable for inner commands. Stop explicitly on an invalid TAP summary:
   # Node/tsx can exit 0 even if nested test assertions failed.
-  if ! /bin/bash deploy/check-node-test-summary.sh "$regression_log"; then
-    echo "PROMOTION_BLOCKED full test regression failed; see $regression_log" >&2
-    exit 75
-  fi
-  python3 -m unittest discover -s tests -p 'test_*p0.py'
-  python3 -m unittest discover -s tests -p 'test_release_provenance.py'
-  python3 -m unittest discover -s tests -p 'test_check_main_ci.py'
-  python3 -m unittest discover -s tests -p 'test_activate_owner_release.py'
-  python3 -m unittest discover -s tests -p 'test_migrate_stable_ingress.py'
-  "$node" --test scripts/ingress-gate.test.mjs
-  "$node" --test scripts/probe-standalone-console.test.mjs
+  /bin/bash deploy/check-node-test-summary.sh "$regression_log" || { echo "PROMOTION_BLOCKED full regression summary failed; see $regression_log" >&2; exit 75; }
+  python3 -m unittest discover -s tests -p 'test_*p0.py' || { echo 'PROMOTION_BLOCKED P0 regression tests failed' >&2; exit 75; }
+  python3 -m unittest discover -s tests -p 'test_release_provenance.py' || { echo 'PROMOTION_BLOCKED release provenance tests failed' >&2; exit 75; }
+  python3 -m unittest discover -s tests -p 'test_check_main_ci.py' || { echo 'PROMOTION_BLOCKED CI gate tests failed' >&2; exit 75; }
+  python3 -m unittest discover -s tests -p 'test_activate_owner_release.py' || { echo 'PROMOTION_BLOCKED owner activation tests failed' >&2; exit 75; }
+  python3 -m unittest discover -s tests -p 'test_migrate_stable_ingress.py' || { echo 'PROMOTION_BLOCKED stable ingress migration tests failed' >&2; exit 75; }
+  "$node" --test scripts/ingress-gate.test.mjs || { echo 'PROMOTION_BLOCKED ingress gate tests failed' >&2; exit 75; }
+  "$node" --test scripts/probe-standalone-console.test.mjs || { echo 'PROMOTION_BLOCKED Console probe tests failed' >&2; exit 75; }
 } >"$log" 2>&1 || {
   echo "PROMOTION_BLOCKED QA failed; see $log" >&2
   exit 75
@@ -240,8 +241,8 @@ print("PROMOTION_PACKAGED",release,"assets",len(assets),"sha",build["revision"][
 PY
 {
   echo '--- isolated actual Core and OAuth/Console smoke ---'
-  "$node" scripts/probe-stable-ingress.mjs "$stage"
-  DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018 pnpm exec tsx scripts/probe-reliable-release.ts "$stage"
+  "$node" scripts/probe-stable-ingress.mjs "$stage" || { echo 'PROMOTION_BLOCKED isolated stable ingress smoke failed' >&2; exit 75; }
+  DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018 pnpm exec tsx scripts/probe-reliable-release.ts "$stage" || { echo 'PROMOTION_BLOCKED isolated authenticated Core smoke failed' >&2; exit 75; }
 } >>"$log" 2>&1 || {
   echo "PROMOTION_BLOCKED isolated auth/Core smoke failed; see $log" >&2
   exit 75
