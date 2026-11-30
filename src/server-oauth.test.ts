@@ -11,7 +11,7 @@ import { SqliteOAuthStore } from "./oauth-store.js";
 import { createServer } from "./server.js";
 import { writeTestDevspaceConfig } from "./test-support/config.test.js";
 
-test("Codex OAuth clients are denied before dispatch; explicit owner override allows them", async (t) => {
+test("Explicit owner restriction denies Codex clients; authenticated Codex is allowed by default", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "synrex-codex-optin-"));
   const config = loadConfig(writeTestDevspaceConfig(join(root, "config"), {
     server: { publicBaseUrl: "https://owner.example.test" },
@@ -35,7 +35,8 @@ test("Codex OAuth clients are denied before dispatch; explicit owner override al
   }
   store.close();
 
-  const running = createServer(config);
+  assert.equal(config.allowCodexMcpClients, true);
+  const running = createServer({ ...config, allowCodexMcpClients: false });
   const listener = running.app.listen(0, "127.0.0.1");
   t.after(async () => {
     await running.close();
@@ -77,7 +78,7 @@ test("Codex OAuth clients are denied before dispatch; explicit owner override al
   const allowedChatgpt = await call("chatgpt-test-token", "initialize");
   assert.equal(allowedChatgpt.status, 200, allowedChatgpt.body);
   assert.match(allowedChatgpt.body, /"serverInfo"/);
-  const optIn = createServer({ ...config, allowCodexMcpClients: true });
+  const optIn = createServer(config);
   const optInListener = optIn.app.listen(0, "127.0.0.1");
   t.after(async () => {
     await optIn.close();

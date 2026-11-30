@@ -12,8 +12,7 @@ export function isCodexMcpClient(values: {
 }
 
 export const SYNREX_EXPLICIT_SELECTION_RULE =
-  "Synrex is opt-in. Use its tools only when the user explicitly requests Synrex " +
-  "for the current task. A generic coding request or a request to use Codex " +
-  "is not authorization to switch to Synrex, including on another host. " +
-  "If Codex is selected, use Codex's own tools and do not invoke Synrex " +
-  "or its durable-task tools as a fallback. ";
+  "In ordinary Chat, use Synrex normally for authorized tasks. In Codex or ChatGPT Work, " +
+  "use official native tools for the current execution environment, not Synrex. " +
+  "For another authorized Synrex network host, use Synrex when native tools cannot perform the operation there; " +
+  "no separate Synrex opt-in is required. Do not guess the target host. ";

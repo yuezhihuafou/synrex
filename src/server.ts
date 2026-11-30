@@ -135,7 +135,7 @@ function mcpServerInfo() {
     title: "Synrex",
     version: DEVSPACE_VERSION,
     description:
-      "Synrex is a self-hosted, GPT-first coding and execution harness, available only when the user explicitly chooses Synrex for the current task. Do not substitute it for Codex or generic coding tools. Read and edit code, test, and execute across authorized hosts once selected.",
+      "Synrex is a self-hosted, GPT-first coding and execution harness. Chat may use it normally. Codex and ChatGPT Work use official native tools locally and Synrex for authorized remote hosts when needed.",
   };
 }
 
@@ -501,7 +501,7 @@ function registerMcpSurface(
     {
       title: "Open workspace",
       description:
-        "Only if the user explicitly selected Synrex: open a project checkout or isolated worktree. Do not use as a fallback for Codex or generic coding. Reuse the workspaceId for continued work.",
+        "Open a project checkout or isolated worktree. Chat may use Synrex normally; Codex and Work use native tools locally and Synrex for remote hosts when needed. Reuse the workspaceId for continued work.",
       inputSchema: {
         path: z
           .string()
@@ -1521,7 +1521,7 @@ export function createServer(
         return;
       }
 
-      // Enforce the Codex-client default at the coordinator HTTP ingress,
+      // Enforce an explicit owner restriction at the coordinator HTTP ingress,
       // before tool registration/dispatch (including remote peer routing).
       // No prompt or machine-local AGENTS.md can enforce this boundary.
       if (!config.allowCodexMcpClients && isCodexMcpClient({
@@ -1536,10 +1536,10 @@ export function createServer(
         logEvent(config.logging, "warn", "mcp_client_denied", {
           requestId,
           method: req.method,
-          reason: "codex_client_requires_owner_opt_in",
+          reason: "codex_client_disabled_by_owner",
         });
         sendJsonRpcError(res, 403, -32003,
-          "Codex clients cannot use Synrex by default. The owner must explicitly enable DEVSPACE_ALLOW_CODEX_MCP_CLIENTS=1 on the Synrex coordinator.");
+          "Codex clients cannot use Synrex because the owner disabled them. Check DEVSPACE_ALLOW_CODEX_MCP_CLIENTS on the coordinator.");
         return;
       }
 

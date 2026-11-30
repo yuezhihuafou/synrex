@@ -79,9 +79,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   return {
     configDir: files.dir,
-    // An owner must deliberately enable Codex-originated MCP clients.
-    // This defaults to false for every node and every installation.
-    allowCodexMcpClients: env.DEVSPACE_ALLOW_CODEX_MCP_CLIENTS === "1",
+    // Authenticated Codex/Work clients can access remote Synrex nodes.
+    // Owners can still explicitly disable direct Codex clients with 0.
+    allowCodexMcpClients: env.DEVSPACE_ALLOW_CODEX_MCP_CLIENTS === undefined || env.DEVSPACE_ALLOW_CODEX_MCP_CLIENTS === "1",
     host,
     port,
     oauth: {

@@ -1,5 +1,18 @@
 # Codex / Synrex opt-in boundary (2026-11-17)
 
+**Superseded on 2026-11-30.** Ordinary Chat may use Synrex normally. Codex and
+ChatGPT Work must use official native tools for local operations; for another
+authorized Synrex node, Synrex may be used when native tools cannot reach it.
+No separate per-task Synrex opt-in is required. Authenticated direct Codex
+clients are now allowed by default; owners may explicitly set
+`DEVSPACE_ALLOW_CODEX_MCP_CLIENTS=0` to deny them. OAuth and workspace permissions
+remain unchanged. The server cannot attest the client's current execution host,
+so local-versus-remote tool selection is client guidance, not a server-side
+security boundary. Reapply `python3 scripts/codex-opt-in-policy.py --apply` on
+each Codex host to replace the old rule without losing other instructions.
+
+The original decision below is retained for historical context only.
+
 **Decision:** Synrex must not be an implicit fallback when the user selected
 Codex. Synrex is chosen only by an explicit user request for the current task,
 independently of whether the execution workspace is on swy1, gateway or Windows.

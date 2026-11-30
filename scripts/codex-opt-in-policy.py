@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Idempotently install the Codex-side Synrex opt-in rule on this host.
+"""Idempotently install the native-first Synrex routing rule on this host.
 
-Run once on each Codex host; Synrex's coordinator also rejects recognizable
-Codex MCP clients by default, independently of this advisory instruction.
+Run once on each Codex host. Preserve existing instructions and marker names
+for migration from the previous opt-in policy.
 """
 
 import argparse
@@ -19,12 +19,10 @@ OLD = (
 )
 RULE = (
     f"{BEGIN}\n"
-    "Codex must NOT use Synrex, Synrex MCP tools, or Synrex durable-task tools "
-    "by default, on this computer or any remote host. A request to use Codex "
-    "means native Codex tools only. Do not silently fall back to Synrex.\n"
-    "Exception: only when the user explicitly asks to use Synrex for the "
-    "current task may Codex attempt Synrex; the Synrex owner must separately "
-    "enable Codex MCP client access on the coordinator.\n"
+    "In Codex or ChatGPT Work, use official native tools for the current execution environment; "
+    "do not use Synrex for local operations. For another authorized Synrex network host, "
+    "use Synrex when native tools cannot perform the operation there. No separate Synrex opt-in "
+    "is required. Do not guess the target host. Ordinary Chat may use Synrex normally.\n"
     f"{END}"
 )
 
