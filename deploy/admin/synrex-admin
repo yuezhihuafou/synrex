@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+"""Linux local administration adapter. Install only as a root-owned file."""
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import syslog
+
+POLICY_DIR = "/etc/synrex"
+POLICY_NAME = "admin-policy.json"
+MAX_POLICY = 65536
+ENV = {
+    "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+    "HOME": "/root",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "DEBIAN_FRONTEND": "noninteractive",
+}
+# Deliberately narrower than Debian package syntax: no regex fallback,
+# version selectors, or apt's trailing +/- install/remove modifiers.
+PACKAGE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.service\Z")
+
+
+class Denied(ValueError):
+    pass
+
+
+def check_root_owned(info, directory=False):
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise Denied("policy must be root-owned and not group/world writable")
+
+
+def parse_policy(raw):
+    data = json.loads(raw)
+    if not isinstance(data, dict) or set(data) != {"version", "packages", "services"}:
+        raise Denied("invalid policy keys")
+    if type(data["version"]) is not int or data["version"] != 1:
+        raise Denied("unsupported policy version")
+    for name, pattern in (("packages", PACKAGE), ("services", SERVICE)):
+        values = data[name]
+        if (not isinstance(values, list) or len(values) > 256
+                or any(not isinstance(v, str) or not pattern.fullmatch(v) for v in values)):
+            raise Denied("invalid " + name)
+    return data
+
+
+def load_policy():
+    directory = os.open(POLICY_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        check_root_owned(os.fstat(directory), directory=True)
+        fd = os.open(POLICY_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            check_root_owned(os.fstat(fd))
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(MAX_POLICY + 1)
+            if len(raw) > MAX_POLICY:
+                raise Denied("policy too large")
+            return parse_policy(raw)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+
+
+def command_for(args, policy):
+    if len(args) != 2:
+        raise Denied("expected a named action and one approved target")
+    action, target = args
+    if action == "package-install" and PACKAGE.fullmatch(target) and target in policy["packages"]:
+        return ["/usr/bin/apt-get", "-y", "--no-remove", "--no-install-recommends", "install", "--", target]
+    if action == "service-restart" and SERVICE.fullmatch(target) and target in policy["services"]:
+        return ["/usr/bin/systemctl", "--system", "--no-ask-password", "restart", "--", target]
+    raise Denied("action or target not approved by local policy")
+
+
+def audit(event, args, result=None):
+    # Log only validated action/target, never arbitrary rejected input.
+    syslog.syslog(syslog.LOG_NOTICE, json.dumps({"event": event, "callerUid": os.environ.get("SUDO_UID"),
+                                               "action": args[0] if args else None,
+                                               "target": args[1] if len(args) == 2 else None,
+                                               "exitCode": result}))
+
+
+def main(args):
+    if os.geteuid() != 0:
+        print("synrex-admin requires local administrator enrollment", file=sys.stderr)
+        return 77
+    syslog.openlog("synrex-admin", facility=syslog.LOG_AUTHPRIV)
+    try:
+        policy = load_policy()
+        if args == ["status"]:
+            print(json.dumps({"version": 1, "platform": "linux", "packages": policy["packages"],
+                              "services": policy["services"]}, sort_keys=True))
+            return 0
+        command = command_for(args, policy)
+    except (Denied, OSError, ValueError) as exc:
+        audit("denied", [])
+        print("synrex-admin: " + str(exc), file=sys.stderr)
+        return 77
+    audit("started", args)
+    try:
+        result = subprocess.run(command, env=ENV, cwd="/", stdin=subprocess.DEVNULL,
+                                check=False).returncode
+    except OSError:
+        audit("failed", args, 70)
+        return 70
+    audit("finished", args, result)
+    return result if result >= 0 else 128 - result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
