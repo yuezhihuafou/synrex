@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { loadConfig } from "./config.js";
 import { lockOAuthEnrollment, openOAuthEnrollmentWindow, getOAuthEnrollmentStatus } from "./oauth-enrollment.js";
 import { SqliteOAuthStore } from "./oauth-store.js";
 import { createServer } from "./server.js";
+import { DurableTaskManager } from "./durable-tasks.js";
 import { writeTestDevspaceConfig } from "./test-support/config.test.js";
 
 test("Explicit owner restriction denies Codex clients; authenticated Codex is allowed by default", async (t) => {
@@ -418,7 +419,10 @@ test("Google Connected Apps DCR stays stable and completes the callback/token/MC
     }),
   });
   assert.equal(initialize.status, 200, await initialize.clone().text());
-  assert.match(await initialize.text(), /"serverInfo"/);
+  const initialized = await parseMcpResponseJson(initialize) as { result?: { serverInfo?: unknown; instructions?: string } };
+  assert.ok(initialized.result?.serverInfo);
+  assert.match(initialized.result?.instructions ?? "", /Use Synrex proactively/);
+  assert.match(initialized.result?.instructions ?? "", /do not bypass client confirmations/);
 
   // The stable Google Connected Apps OAuth registration selects Gemini's
   // schema/result adapter on every stateless HTTP request. No separate public
@@ -429,9 +433,12 @@ test("Google Connected Apps DCR stays stable and completes the callback/token/MC
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
   });
   assert.equal(toolsList.status, 200, await toolsList.clone().text());
-  const listed = await parseMcpResponseJson(toolsList) as { result?: { tools?: Array<{ name?: string; annotations?: Record<string, unknown>; inputSchema?: any; outputSchema?: any }> } };
+  const listed = await parseMcpResponseJson(toolsList) as { result?: { tools?: Array<{ name?: string; description?: string; annotations?: Record<string, unknown>; inputSchema?: any; outputSchema?: any }> } };
   const tools = listed.result?.tools ?? [];
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  assert.match(byName.get("open_workspace")?.description ?? "", /Start actual work/);
+  assert.match(byName.get("exec_command")?.description ?? "", /Commands are not sandboxed/);
+  assert.equal(byName.get("inspect_workspace")?.annotations?.readOnlyHint, true);
   for (const name of ["read", "open_workspace", "process_status", "workflow_status", "task_get", "task_wait", "semantic_code", "show_changes", "open_host"]) {
     const annotations = byName.get(name)?.annotations;
     assert.equal(annotations?.readOnlyHint, true, name);
@@ -458,6 +465,51 @@ test("Google Connected Apps DCR stays stable and completes the callback/token/MC
   assert.equal(openedResult?.content?.[0]?.type, "text");
   assert.ok(openedResult?.structuredContent?.workspaceId);
   assert.ok(openedResult?.content?.[0]?.text?.includes(JSON.stringify(openedResult.structuredContent)));
+
+  const inspectedResponse = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {
+      name: "inspect_workspace", arguments: { path: root, files: [{ path: "missing-gemini-inspect-test.txt" }] },
+    } }),
+  });
+  assert.equal(inspectedResponse.status, 200, await inspectedResponse.clone().text());
+  const inspectedPayload = await parseMcpResponseJson(inspectedResponse) as { result?: { content?: Array<{ text?: string }>; structuredContent?: { workspaceId?: string; inspectionFailed?: boolean }; isError?: boolean } };
+  assert.ok(inspectedPayload.result?.structuredContent?.workspaceId);
+  assert.equal(inspectedPayload.result?.structuredContent?.inspectionFailed, true);
+  assert.equal(inspectedPayload.result?.isError, true);
+  assert.match(inspectedPayload.result?.content?.[0]?.text ?? "", /missing-gemini-inspect-test/);
+
+  await writeFile(join(root, "gemini-fixture.txt"), "Gemini inspection fixture\n");
+  const success = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: {
+      name: "inspect_workspace", arguments: { path: root, files: [{ path: "gemini-fixture.txt" }] },
+    } }),
+  });
+  assert.equal(success.status, 200, await success.clone().text());
+  const successPayload = await parseMcpResponseJson(success) as any;
+  assert.equal(successPayload.result.structuredContent.inspectionFailed, false);
+  assert.match(successPayload.result.content[0].text, /Gemini inspection fixture/);
+
+  // On a durable-task capable host, the initial command yield is shorter than
+  // this command. The Gemini profile should retrieve the terminal result in
+  // the same HTTP tool call rather than require a separate client wait.
+  if (process.platform !== "win32" && new DurableTaskManager().available) {
+    const command = await fetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/call", params: {
+        name: "exec_command", arguments: { workspaceId: successPayload.result.structuredContent.workspaceId, cmd: "sleep 3; printf gemini-short-command-ok" },
+      } }),
+    });
+    assert.equal(command.status, 200, await command.clone().text());
+    const commandPayload = await parseMcpResponseJson(command) as any;
+    assert.equal(commandPayload.result.structuredContent.running, false, JSON.stringify(commandPayload.result.structuredContent));
+    assert.equal(commandPayload.result.structuredContent.exitCode, 0);
+    assert.match(commandPayload.result.content[0].text, /gemini-short-command-ok/);
+  }
 });
 
 async function parseMcpResponseJson(response: Response): Promise<unknown> {

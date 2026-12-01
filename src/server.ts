@@ -72,7 +72,7 @@ import { formatPathForPrompt } from "./skills.js";
 import { DEVSPACE_VERSION } from "./version.js";
 import { isCodexMcpClient, isGeminiMcpClient, SYNREX_EXPLICIT_SELECTION_RULE } from "./mcp-client-policy.js";
 import { explicitToolAnnotations } from "./mcp-tool-annotations.js";
-import { withGeminiMcpProfile } from "./gemini-mcp-profile.js";
+import { geminiServerInstructions, withGeminiMcpProfile } from "./gemini-mcp-profile.js";
 import { createWorkspaceStore } from "./workspace-store.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
@@ -1469,13 +1469,13 @@ export function createServer(
         ? clientInfoValue as Record<string, unknown> : {};
       gemini = isGeminiMcpClient({ clientName: typeof clientInfo.name === "string" ? clientInfo.name : undefined });
     }
+    const sharedInstructions = serverInstructions(config, modernToolSurface);
     const adapter = createModernMcpServerAdapter(
       mcpServerInfo(),
-      { instructions: serverInstructions(config, modernToolSurface) },
+      { instructions: gemini ? geminiServerInstructions(sharedInstructions, config.toolMode) : sharedInstructions },
     );
-    const clientTarget = gemini
-      ? withGeminiMcpProfile(adapter.registrationTarget)
-      : adapter.registrationTarget;
+    const geminiTarget = gemini ? withGeminiMcpProfile(adapter.registrationTarget) : undefined;
+    const clientTarget = geminiTarget ?? adapter.registrationTarget;
     const target = nodeRouter
       ? withMultiNodeRouting(clientTarget, {
           router: nodeRouter,
@@ -1486,6 +1486,7 @@ export function createServer(
         })
       : clientTarget;
     bindModernMcpSurface(target);
+    geminiTarget?.registerCompositeTools();
     return adapter.server;
   }, {
     legacy: "stateless",

@@ -20,11 +20,12 @@ test("Gemini response flattening runs after multi-node routing and preserves coo
   const remote = store.registerRemoteNode({
     id: "node_gemini_remote", alias: "gateway", platform: { os: "linux", arch: "x64" },
     capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: ["/remote"],
-      toolContracts: { open_workspace: 1, exec_command: 1 } },
+      toolContracts: { open_workspace: 1, exec_command: 1, read: 1 } },
   });
   const router = new MultiNodeRouter(store, { async call(_nodeId, call) {
     return call.name === "open_workspace"
       ? { content: [{ type: "text", text: "Opened remote workspace." }], structuredContent: { workspaceId: "ws_remote", root: "/remote", mode: "checkout" } }
+      : call.name === "read" ? { content: [{ type: "text", text: "Remote file contents." }], structuredContent: { result: "Remote file contents." } }
       : { content: [{ type: "text", text: "Remote command started." }], structuredContent: { taskId: "task_remote", running: true } };
   } }, local.id);
   const handlers = new Map<string, (input: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>>();
@@ -38,9 +39,10 @@ test("Gemini response flattening runs after multi-node routing and preserves coo
   // coordinator's routing wrapper dispatches before Gemini serializes results.
   const profiled = withGeminiMcpProfile(target);
   const routed = withMultiNodeRouting(profiled, { router, store, localNodeId: local.id });
-  for (const name of ["open_host", "open_workspace", "exec_command"]) {
+  for (const name of ["open_host", "open_workspace", "exec_command", "read"]) {
     (routed.registerTool as any)(name, {}, async () => { throw new Error("unexpected local execution"); });
   }
+  profiled.registerCompositeTools();
   for (const name of ["open_host", "open_workspace"]) {
     const opened = await handlers.get(name)!({ node: "gateway", ...(name === "open_workspace" ? { path: "/remote" } : {}) }, {}) as {
       content: Array<{ type: string; text: string }>;
@@ -58,6 +60,12 @@ test("Gemini response flattening runs after multi-node routing and preserves coo
     assert.equal(command.content.length, 1);
     assert.ok(command.content[0].text.includes(JSON.stringify(command.structuredContent)));
   }
+  const inspected = await handlers.get("inspect_workspace")!({ node: "gateway", path: "/remote", files: [{ path: "README.md" }] }, {}) as any;
+  assert.equal(inspected.structuredContent.inspectionFailed, false);
+  assert.equal(store.resolveWorkspace(inspected.structuredContent.workspaceId)?.nodeId, remote.id);
+  assert.match(inspected.content[0].text, /Remote file contents/);
+  assert.match(inspected.content[0].text, /Execution node: gateway/);
+  await assert.rejects(() => handlers.get("inspect_workspace")!({ node: "gateway", path: "/remote", files: [] }, {}), /1 to 8/);
 });
 
 test("open_host selects an explicit online node without a caller-supplied workspace path", async (t) => {
