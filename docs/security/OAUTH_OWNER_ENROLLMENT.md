@@ -61,6 +61,13 @@ status command explicitly labels a missing policy as `UNLOCKED (legacy)`.
 
 ## Remote recovery without an existing MCP session
 
+For routine new-client enrollment, an authenticated Owner can open **连接授权**
+in Synrex Console (`/console`). The page reads the live enrollment policy and
+allows a bounded 1–15 minute window, optional single-connection closure, or
+immediate lockdown. The endpoint requires the existing signed Owner session
+and same-origin JSON; it does not expose a password-only toggle or modify
+existing OAuth grants. Use the recovery page below if Console is unavailable.
+
 Open `https://devspace.yuezhihuafou.dpdns.org/oauth/recovery` in a browser,
 enter the configured Owner password, and submit. This opens a persistent
 15-minute window which expires automatically, including across restarts.

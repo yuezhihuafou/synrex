@@ -11,6 +11,7 @@ import { DiagnosticTrace } from "./diagnostic-trace.js";
 import { readOtelFileTail } from "./otel-file-reader.js";
 import { readArchivedTrace, readGatewayArchivedTrace, searchArchive, searchGatewayArchive, historyStats } from "./observability-history.js";
 import { assignConversationLabel, readConversationLabels } from "./conversation-labels.js";
+import { getOAuthEnrollmentStatus, lockOAuthEnrollment, openOAuthEnrollmentWindow } from "./oauth-enrollment.js";
 
 const COOKIE_NAME = "rev_console";
 const SESSION_SECONDS = 8 * 60 * 60;
@@ -73,8 +74,8 @@ function serveConsoleHtml(config: ServerConfig): string {
 }
 
 /**
- * Separate browser session from MCP OAuth. No arbitrary command execution or
- * editable data routes. This console intentionally has no access to model host
+ * Separate browser session from MCP OAuth. No arbitrary command execution;
+ * explicitly scoped owner actions only. This console has no access to model host
  * cookies or the OAuth bearer token.
  */
 export function registerSynrexConsole(app: Express, config: ServerConfig): void {
@@ -138,6 +139,26 @@ export function registerSynrexConsole(app: Express, config: ServerConfig): void 
   });
   app.get("/console/api/session", auth, (_req, res) => {
     res.json({ authenticated: true });
+  });
+  app.get("/console/api/oauth-enrollment", auth, (_req, res) => {
+    res.json(getOAuthEnrollmentStatus(config.stateDir));
+  });
+  app.post("/console/api/oauth-enrollment", auth, express.json({ limit: "1kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const { action, minutes, once } = req.body ?? {};
+    if (action !== "lock" && (action !== "window" || !Number.isInteger(minutes) || minutes < 1 || minutes > 15 || typeof once !== "boolean")) {
+      res.status(400).json({ error: "Invalid enrollment action" }); return;
+    }
+    try {
+      if (action === "lock") lockOAuthEnrollment(config.stateDir);
+      else {
+        if (!getOAuthEnrollmentStatus(config.stateDir).locked) {
+          res.status(409).json({ error: "Password-only enrollment is already enabled" }); return;
+        }
+        openOAuthEnrollmentWindow(config.stateDir, minutes, Date.now(), { closeAfterGrant: once });
+      }
+      res.json(getOAuthEnrollmentStatus(config.stateDir));
+    } catch { res.status(503).json({ error: "Enrollment policy unavailable" }); }
   });
   app.get("/console/api/clock", auth, (_req, res) => {
     res.json({ serverTimeMs: Date.now() });

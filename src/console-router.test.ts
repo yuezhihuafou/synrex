@@ -13,6 +13,39 @@ import { openDatabase } from "./db/client.js";
 import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { readConsoleSnapshot } from "./console-snapshot.js";
 import { CodingWorkflowStore } from "./coding-workflows.js";
+import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
+
+test("OAuth enrollment Console actions are owner-only, same-origin and bounded", async t => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-enrollment-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  lockOAuthEnrollment(stateDir);
+  const app = express(), ownerToken = "enrollment-owner-test", origin = "https://console.example.test";
+  registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, oauth: { ownerToken } } as ServerConfig);
+  const server = await new Promise<Server>(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const url = `http://127.0.0.1:${(server.address() as {port:number}).port}/console/api/oauth-enrollment`;
+  const cookie = "rev_console=" + createConsoleSession(ownerToken);
+  const send = (body: unknown, headers: Record<string,string>) => fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const window = { action: "window", minutes: 10, once: true };
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await send(window, { origin })).status, 401);
+  assert.equal((await send(window, { cookie, origin: "https://evil.example.test" })).status, 403);
+  assert.equal((await send(window, { cookie, origin: "null" })).status, 403);
+  assert.equal((await send({ ...window, minutes: 16 }, { cookie, origin })).status, 400);
+  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections, false);
+  const opened = await send(window, { cookie, origin });
+  assert.equal(opened.status, 200);
+  const status = await opened.json() as {locked:boolean; acceptingNewConnections:boolean; allowUntilMs:number};
+  assert.equal(status.acceptingNewConnections, true);
+  assert.equal(status.locked, true);
+  assert.equal(getOAuthEnrollmentStatus(stateDir, status.allowUntilMs).acceptingNewConnections, false);
+  recordOAuthEnrollmentGrant(stateDir, "test-hash");
+  assert.equal(closeOAuthEnrollmentAfterGrant(stateDir, "test-hash"), true);
+  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections, false);
+  assert.equal((await send({ ...window, once: false }, { cookie, origin })).status, 200);
+  assert.equal((await send({ action: "lock" }, { cookie, origin })).status, 200);
+  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections, false);
+});
 
 test("owner console session is signed, expiring and isolated from another secret", () => {
   const now = Date.now();

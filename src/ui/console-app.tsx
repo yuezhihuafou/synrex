@@ -4,7 +4,7 @@ import { analyzeBrowserTransport } from "../browser-transport-analysis.js";
 import { LegacyDiagnostics } from "./console-legacy-diagnostics.js";
 import "./console-app.css";
 
-type View = "overview" | "usage" | "workflows" | "workspaces" | "tasks" | "nodes" | "diagnostics" | "correlation" | "resources" | "memory";
+type View = "overview" | "usage" | "workflows" | "workspaces" | "tasks" | "nodes" | "diagnostics" | "correlation" | "resources" | "memory" | "enrollment";
 type Usage = {generatedAt?:string;status?:string;requests?:number;completed?:number;failed?:number;toolCalls?:number;
   mcpWire?:{inputBytes:number;outputBytes:number;observedInputRequests:number;observedOutputRequests:number};
   duration?:{observedRequests:number;meanMs:number|null};
@@ -119,6 +119,7 @@ const menus: Array<{ id: View; title: string; symbol: string; caption: string }>
   { id: "correlation", title: "关联排障", symbol: "⌁", caption: "浏览器与 MCP 因果关系" },
   { id: "resources", title: "资源与网络", symbol: "▥", caption: "进程 / CPU / 网络" },
   { id: "memory", title: "记忆与治理", symbol: "◇", caption: "学习证据" },
+  { id: "enrollment", title: "连接授权", symbol: "♙", caption: "OAuth 新客户端注册" },
 ];
 type TokenHistoryPoint={at:string;inputTokens:number;outputTokens:number;calls:number;
   measuredInputs:number;measuredOutputs:number;runtimeMatchedTokens?:number;runtimeDurationMs?:number;
@@ -321,7 +322,7 @@ await getJson("/console/api/login",{ method:"POST",headers:{"content-type":"appl
         onChange={e=>setPassword(e.target.value)} placeholder="请输入 Synrex Owner 密码"/>
       {error && <p className="form-error" role="alert">{error}</p>}
       <button className="primary" type="submit" disabled={busy||!password}>{busy?"验证中…":"进入控制台 →"}</button>
-    </form><footer>私有访问 · 独立会话 · 只读管理</footer>
+    </form><footer>私有访问 · 独立会话 · Owner 管理</footer>
   </div></main>;
 }
 function Overview({ d, go }: {d:Snapshot;go:(v:View)=>void}) {
@@ -955,6 +956,38 @@ function Memory({d}:{d:Snapshot}) {
     <p className="footnote">仅展示现有统计数据。不伪造知识关系，也不自动推广未经验证的操作经验。</p>
   </Panel></div>;
 }
+type Enrollment = {locked:boolean; acceptingNewConnections:boolean; allowUntilMs?:number};
+function EnrollmentPage() {
+  const [status,setStatus]=useState<Enrollment|null>(null);
+  const [minutes,setMinutes]=useState(10);
+  const [once,setOnce]=useState(true);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [now,setNow]=useState(Date.now());
+  const generation=useRef(0);
+  const refresh=useCallback(async()=>{
+    const id=++generation.current;
+    try {const next=await getJson<Enrollment>("/console/api/oauth-enrollment");if(id===generation.current){setStatus(next);setError("");}}
+    catch {if(id===generation.current){setStatus(null);setError("无法确认授权状态，请刷新或重新登录。");}}
+  },[]);
+  useEffect(()=>{if(busy)return;void refresh();const timer=window.setInterval(()=>{setNow(Date.now());void refresh();},5000);return()=>window.clearInterval(timer);},[refresh,busy]);
+  async function change(action:"window"|"lock") {
+    ++generation.current;setBusy(true);setError("");
+    try {setStatus(await getJson<Enrollment>("/console/api/oauth-enrollment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action,minutes,once})}));setNow(Date.now());}
+    catch {setStatus(null);setError("操作结果未确认，请先刷新状态，不要重复提交。");}
+    finally {setBusy(false);}
+  }
+  const remaining=status?.allowUntilMs?Math.max(0,Math.ceil((status.allowUntilMs-now)/1000)):0;
+  return <div className="stack"><Panel title="新客户端注册" hint="仅管理当前 OAuth 协调节点的新授权，不影响已有 Token。">
+    <div className="list-row"><div className="grow"><strong>{!status?"状态未知":!status.locked?"仅密码验证（无时间限制）":status.acceptingNewConnections&&remaining>0?"临时窗口已开启":"已锁定"}</strong>
+      <small>{status?.allowUntilMs&&remaining>0?`剩余 ${Math.floor(remaining/60)} 分 ${remaining%60} 秒 · ${new Date(status.allowUntilMs).toLocaleString()}`:"客户端仍须通过 Owner 密码验证"}</small></div><button type="button" disabled={busy} onClick={()=>void refresh()}>刷新状态</button></div>
+    <div className="list-row"><label className="grow" htmlFor="enrollment-minutes">开放时长</label><select id="enrollment-minutes" className="filter" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[1,5,10,15].map(m=><option key={m} value={m}>{m} 分钟</option>)}</select></div>
+    <div className="list-row"><label><input type="checkbox" checked={once} onChange={e=>setOnce(e.target.checked)}/> 首次新授权确认后自动关闭</label></div>
+    <div className="list-row"><button type="button" disabled={busy||!status||!status.locked} onClick={()=>void change("window")}>开启临时窗口</button><button type="button" disabled={busy||!status} onClick={()=>void change("lock")}>立即锁定</button></div>
+    {error&&<p className="form-error" role="alert">{error}</p>}
+    <p className="footnote">到期自动关闭。已授权客户端无需重新连接。仅在准备添加可信客户端时开放。</p>
+  </Panel></div>;
+}
 function App() {
   const [auth,setAuth]=useState<boolean|null>(null);
   const [data,setData]=useState<Snapshot|null>(null);
@@ -1027,7 +1060,7 @@ try{
       {menus.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`}
         onClick={()=>setView(item.id)} aria-current={view===item.id?"page":undefined}>
         <span className="nav-symbol">{item.symbol}</span>{item.title}</button>)}</nav>
-    <div className="sidebar-bottom"><div className="owner"><span className="round-symbol">♙</span><div><strong>Owner Access</strong><small>只读控制台</small></div></div>
+    <div className="sidebar-bottom"><div className="owner"><span className="round-symbol">♙</span><div><strong>Owner Access</strong><small>授权管理</small></div></div>
       <button onClick={()=>void logout()}>退出登录 ↗</button></div>
   </aside><main className="main"><header className="topbar"><span>Synrex Console <b>/</b> <strong>{meta.title}</strong></span>
     <div><span className={`online-dot ${stale?"offline-dot":""}`}/> {stale?"数据不可确认":"快照正常"} <button className="refresh" onClick={()=>void refresh(true)}>{loading?"↻ 重新请求":"↻ 刷新"}</button></div>
@@ -1040,7 +1073,7 @@ try{
       以下数据源未能读取，受影响的空列表和 0 不代表实际为零：{data.sourceHealth.unavailable.join("、")}。
     </div>}
     {error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>重试</button></div>}
-    {data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
+    {view==="enrollment"?<EnrollmentPage/>:data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
       {view==="usage"&&<Usage d={data}/>}
       {view==="workflows"&&<Workflows d={data}/>}
       {view==="workspaces"&&<Workspaces/>}
@@ -1050,7 +1083,7 @@ try{
       {view==="correlation"&&<LegacyDiagnostics d={data} clockOffsetMs={clockOffsetMs} clockUncertaintyMs={clockUncertaintyMs}/>}
       {view==="resources"&&<Resources d={data}/>}
       {view==="memory"&&<Memory d={data}/>}</>:<Blank>暂无系统数据</Blank>}
-    <footer className="content-footer">Synrex Console · {data?.service.release??"离线"} <span>READ ONLY · GPT IS THE ORCHESTRATOR</span></footer>
+    <footer className="content-footer">Synrex Console · {data?.service.release??"离线"} <span>OWNER CONTROL · GPT IS THE ORCHESTRATOR</span></footer>
   </div></main></div>;
 }
 const container=document.getElementById("app");

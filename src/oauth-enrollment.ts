@@ -70,7 +70,7 @@ export function lockOAuthEnrollment(stateDir: string): void {
 }
 
 /**
- * Only a local operator can open a short, automatically expiring window. The
+ * An authenticated owner can open a short, automatically expiring window. The
  * operation never changes, expires, or revokes previously granted tokens.
  */
 export function openOAuthEnrollmentWindow(

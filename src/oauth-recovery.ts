@@ -14,7 +14,9 @@ export function registerOAuthRecovery(app: Express, config: {
   let attempts = 0;
   let resetAt = 0;
   app.use("/oauth/recovery", (_req, res, next) => {
-    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    // no-referrer also makes a navigation POST's Origin opaque in browsers.
+    // same-origin preserves the form's Origin without leaking it off-site.
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "X-Content-Type-Options": "nosniff" });
     next();

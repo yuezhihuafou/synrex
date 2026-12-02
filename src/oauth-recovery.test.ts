@@ -21,7 +21,9 @@ test("locked owner can recover without a bearer; origin, password and throttling
   const post = (password: string, origin = "https://owner.example") => fetch(url, { method: "POST", headers: { origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ owner_token: password }) });
   try {
     const page = await fetch(url); assert.equal(page.status, 200); assert.equal(page.headers.get("cache-control"), "no-store");
+    assert.equal(page.headers.get("referrer-policy"), "same-origin");
     assert.equal((await post("test-owner", "https://evil.example")).status, 403);
+    assert.equal((await post("test-owner", "null")).status, 403);
     assert.equal((await post("wrong")).status, 401);
     assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections, false);
     const before = Date.now();
