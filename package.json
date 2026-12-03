@@ -133,12 +133,12 @@
     "qs": "6.16.1",
     "fast-xml-parser": "5.12.0",
     "glob": "14.0.2",
-    "minimatch": "11.0.1",
+    "minimatch": "11.0.7",
     "zod": "$zod",
     "@modelcontextprotocol/sdk": "$@modelcontextprotocol/sdk",
     "@modelcontextprotocol/node": "$@modelcontextprotocol/node",
     "@modelcontextprotocol/server": "$@modelcontextprotocol/server",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"
