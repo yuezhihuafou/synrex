@@ -43,6 +43,18 @@ In the fetched repository use `git rev-list --left-right --count origin/main...R
 | Three Dependabot refs (PostCSS, source-map-js, Vite) | 50 / 1 each | Separate dependency changes. Compare against the current locked versions and audit result before changing both source and portable locks. |
 | Tags `v0.1.0` through `v0.4.5`, preview/production tags, and historical `v1.1.0-beta.4` | All reachable from the baseline | Retain immutable lineage. Use package version and exact artifact provenance to select a stable candidate; tag sort order alone does not identify it. |
 
+The historical GitHub PR heads add two early fork lines. PR #1 (`9da742e`)
+introduced bounded command previews and full run logs, covered by current
+[output policy](../../src/compact-runtime/output-policy.ts) and
+[run log access](../../src/compact-runtime/run-log-access.ts). PR #2 (`be4066f`)
+added active-run retention and service rollback, covered by current
+[retention](../../src/compact-runtime/retention.ts) and
+[rollback tooling](../../deploy/rollback-owner-release.sh). PR #4 matches the
+legacy Verge branch. PRs #5–#7 propose older `node-forge` and Hono stack pins.
+The candidate uses the current audited source and portable locks, including
+a newer `node-forge`, while the existing Hono entries pass the locked production
+audit. PRs #8–#10 match the separate dependency refs above.
+
 ## Closeout queue
 
 | Priority | Task | Exit criterion |

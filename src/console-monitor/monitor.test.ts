@@ -121,6 +121,7 @@ test("real detached task is visible, output follows, cancel reaches terminal rec
     await assert.rejects(() => reader.cancel(task.runId), /without verified Linux process identity/);
     const day = task.runId.slice(4, 12).replace(/^(....)(..)(..)$/, "$1-$2-$3");
     await assert.rejects(() => readFile(path.join(f.runs, day, task.runId, "cancel.requested")), { code: "ENOENT" });
+    assert.ok(task.taskId, "Detached fixture must have a durable task ID");
     await manager.cancel(f.project, task.taskId);
   }
   for(let i=0;i<40;i++){rows=(await reader.sample()).executions;if(rows[0].status==="cancelled")break;await new Promise(r=>setTimeout(r,100));}
