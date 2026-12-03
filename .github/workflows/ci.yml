@@ -64,6 +64,14 @@ jobs:
       - name: Package install smoke test
         run: pnpm test:package-install
 
+      - name: Release and ingress regression tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -m unittest discover -s tests -v
+          node --test scripts/ingress-gate.test.mjs
+          pnpm release:source-check
+          pnpm verify:release
+
       - name: Doctor
         run: node dist/cli.js doctor
 

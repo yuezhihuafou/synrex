@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,6 +27,15 @@ interface ProbeTokens {
 }
 
 const config = loadConfig();
+const peerArgs = process.argv.slice(2);
+const peerProbe = peerArgs.length !== 0;
+if (peerProbe && (peerArgs.length !== 5 || peerArgs[0] !== "--peer" || peerArgs.slice(1).some(value => !value))) {
+  throw new Error("Usage: node --import tsx scripts/probe-live-schema.ts [--peer ALIAS WORKSPACE HOST MARKER]");
+}
+if (peerProbe && (config.host !== "127.0.0.1" || !config.stateDir.includes("/devspace-reliable-qa-")
+  || config.cluster.role !== "coordinator")) {
+  throw new Error("Peer smoke requires a loopback coordinator with disposable QA state");
+}
 const host = config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host;
 const localBaseUrl = `http://${host.includes(":") ? `[${host}]` : host}:${config.port}`;
 const redirectUri = "http://127.0.0.1/devspace-live-schema-probe";
@@ -37,6 +47,7 @@ const challenge = createHash("sha256").update(verifier).digest("base64url");
 // tokens merely to check deployment. Authentication with an existing bearer
 // must be verified by the real MCP host afterwards.
 if (getOAuthEnrollmentStatus(config.stateDir).locked) {
+  if (peerProbe) throw new Error("Peer smoke requires enrollment in the disposable QA coordinator");
   await waitForHealth(localBaseUrl);
   const [discovery, challengeResponse] = await Promise.all([
     fetch(`${localBaseUrl}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(5_000) }),
@@ -214,51 +225,63 @@ try {
   let qaDurableTaskRecovered = false;
   let qaMailboxDelivered = false;
   let qaFinalBarrierVerified = false;
-  if (process.env.DEVSPACE_QA_WORKFLOW_PROBE === "1") {
-    if (!config.stateDir.includes("/devspace-reliable-qa-")) {
-      throw new Error("Refusing mutating workflow smoke test outside disposable QA state");
-    }
-    let callId = 0;
-    const callFull = async (
-      name: string,
-      arguments_: Record<string, unknown>,
-      conversationScope?: string,
-    ): Promise<{ structuredContent: Record<string, unknown>; content?: unknown }> => {
-      const response = await fetch(`${localBaseUrl}/mcp`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${tokens!.access_token}`,
-          "content-type": "application/json",
-          "mcp-method": "tools/call",
-          "mcp-name": name,
-          "mcp-protocol-version": "2026-07-28",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0", id: ++callId, method: "tools/call",
-          params: {
-            name, arguments: arguments_,
-            _meta: {
-              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-              "io.modelcontextprotocol/clientCapabilities": {},
-              "io.modelcontextprotocol/clientInfo": { name: "devspace-reliable-qa", version: "1" },
-              ...(conversationScope ? { "openai/session": conversationScope } : {}),
-            },
+  const workflowProbe = process.env.DEVSPACE_QA_WORKFLOW_PROBE === "1";
+  if (workflowProbe && !config.stateDir.includes("/devspace-reliable-qa-")) {
+    throw new Error("Refusing mutating workflow smoke test outside disposable QA state");
+  }
+  let callId = 0;
+  const callFull = async (
+    name: string,
+    arguments_: Record<string, unknown>,
+    conversationScope?: string,
+  ): Promise<{ structuredContent: Record<string, unknown>; content?: unknown }> => {
+    const response = await fetch(`${localBaseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokens!.access_token}`,
+        "content-type": "application/json",
+        "mcp-method": "tools/call",
+        "mcp-name": name,
+        "mcp-protocol-version": "2026-07-28",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: ++callId, method: "tools/call",
+        params: {
+          name, arguments: arguments_,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { name: "devspace-reliable-qa", version: "1" },
+            ...(conversationScope ? { "openai/session": conversationScope } : {}),
           },
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error(`QA tool ${name} HTTP ${response.status}: ${(await response.text()).slice(0, 1200)}`);
-      const data = await response.json() as {
-        error?: unknown;
-        result?: { isError?: boolean; structuredContent?: Record<string, unknown>; content?: unknown };
-      };
-      if (data.error || data.result?.isError || !data.result?.structuredContent) {
-        throw new Error(`QA tool ${name} failed: ${JSON.stringify(data).slice(0, 1500)}`);
-      }
-      return data.result as { structuredContent: Record<string, unknown>; content?: unknown };
+        },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`QA tool ${name} HTTP ${response.status}: ${(await response.text()).slice(0, 1200)}`);
+    const data = await response.json() as {
+      error?: unknown;
+      result?: { isError?: boolean; structuredContent?: Record<string, unknown>; content?: unknown };
     };
-    const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> =>
-      (await callFull(name, args)).structuredContent;
+    if (data.error || data.result?.isError || !data.result?.structuredContent) {
+      throw new Error(`QA tool ${name} failed: ${JSON.stringify(data).slice(0, 1500)}`);
+    }
+    return data.result as { structuredContent: Record<string, unknown>; content?: unknown };
+  };
+  const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    (await callFull(name, args)).structuredContent;
+  if (peerProbe) {
+    const [, node, path, expectedHost, marker] = peerArgs;
+    const opened = await call("open_workspace", { node, path });
+    const workspaceId = opened.workspaceId;
+    if (typeof workspaceId !== "string") throw new Error("Peer smoke returned no workspace ID");
+    const file = await call("read", { workspaceId, path: "peer-marker.txt" });
+    if (typeof file.result !== "string" || file.result.trim() !== marker) throw new Error("Peer smoke marker mismatch");
+    const command = await call("exec_command", { workspaceId, cmd: "hostname" });
+    if (command.exitCode !== 0 || typeof command.result !== "string"
+      || !command.result.split("\n").includes(expectedHost!)) throw new Error("Peer smoke hostname mismatch");
+  }
+  if (workflowProbe) {
     const first = await call("open_workspace", { path: process.cwd() });
     const firstWorkspace = first.workspaceId as string;
     if (!firstWorkspace) throw new Error("QA open_workspace returned no workspace ID");
@@ -273,6 +296,12 @@ try {
       }
       const taskId = workflow.checkpoint?.taskIds?.[0];
       if (!taskId) throw new Error("QA checkpoint lost the pending durable task ID");
+      const otherRoot = process.env.DEVSPACE_QA_OTHER_WORKSPACE;
+      if (otherRoot) {
+        const other = await call("open_workspace", { path: otherRoot });
+        await assert.rejects(() => call("task_get", { workspaceId: other.workspaceId, taskId }),
+          /does not belong to workspace root/);
+      }
       let completed = false;
       let revision: string | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -389,6 +418,7 @@ try {
     ...(qaDurableTaskRecovered ? { qaDurableTaskRecovered } : {}),
     ...(qaMailboxDelivered ? { qaMailboxDelivered } : {}),
     ...(qaFinalBarrierVerified ? { qaFinalBarrierVerified } : {}),
+    ...(peerProbe ? { qaPeerRoundtrip: true } : {}),
   }));
 } finally {
   if (clientId) {

@@ -50,6 +50,7 @@
     "dev:reset": "tsx scripts/dev-state.ts reset",
     "deploy:live": "node -e \"console.error('Unsafe mutable deployment disabled. Promote a tested immutable Synrex release through deploy/activate-owner-release.sh after backup and release verification.'); process.exit(1)\"",
     "release:source-check": "tsx scripts/check-release-source.ts",
+    "verify:release": "node scripts/probe-stable-ingress.mjs . && node --import tsx scripts/probe-reliable-release.ts .",
     "postinstall": "node scripts/fix-node-pty-permissions.mjs",
     "prepack": "pnpm build",
     "schema:config": "tsx scripts/generate-config-schema.ts",
