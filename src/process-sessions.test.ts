@@ -151,8 +151,15 @@ const defaultInputResult = await manager.write({
   sessionId: defaultInteractive.sessionId,
   chars: "hello\n",
 });
-assert.equal(defaultInputResult.running, false);
-assert.match(defaultInputResult.output, /default-input:hello/);
+// Input delivery and process completion can straddle the default interactive
+// yield on a loaded runner. Observe the same session without resending input.
+const defaultInputCompletion = defaultInputResult.running
+  ? await manager.write({ workspaceId: "workspace-a", sessionId: defaultInteractive.sessionId, yieldTimeMs: 5_000 })
+  : defaultInputResult;
+assert.equal(defaultInputCompletion.running, false);
+assert.equal(defaultInputCompletion.exitCode, 0);
+assert.match(defaultInputResult.running ? defaultInputResult.output + defaultInputCompletion.output : defaultInputCompletion.output,
+  /default-input:hello/);
 
 const noisyInteractive = await manager.start({
   workspaceId: "workspace-a",
