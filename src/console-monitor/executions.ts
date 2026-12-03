@@ -75,7 +75,7 @@ export class ExecutionReader {
         durationMs: Math.max(0, (task.finishedAt ? Date.parse(task.finishedAt) : Date.now()) - Date.parse(task.createdAt)),
         outputBytes: task.outputBytes, exitCode: task.exitCode ?? null,
         runnerPid: task.runnerPid, childPid: task.childPid,
-        canCancel: writable && active(status), observation: "durable-task-state",
+        canCancel: process.platform === "linux" && writable && active(status), observation: "durable-task-state",
       };
     } catch { /* Synchronous commands and historical PTY runs have only meta.json. */ }
     try {
@@ -102,24 +102,27 @@ export class ExecutionReader {
   }
 
   async cancel(run: string): Promise<{ status: string; taskId?: string }> {
+    if (process.platform !== "linux") throw new Error("Management is disabled without verified Linux process identity");
     const dir = this.locations.get(run);
     if (!dir) throw new Error("Unknown run");
     const row = await this.read(run, dir);
     if (!row?.taskId || !await this.isWritable((await jsonFile<DurableTaskState>(this.runRoot, path.join(dir, "task.json"))).root)) throw new Error("Management is disabled for this workspace");
     if (!active(row.status)) return { status: row.status, taskId: row.taskId };
-    // Write the same pre-launch marker used by the existing task manager.
     const root = await realpath(this.runRoot);
     const parent = await realpath(dir);
     if (!parent.startsWith(root + path.sep)) throw new Error("Outside run root");
-    const handle = await open(path.join(parent, "cancel.requested"), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
-      .catch(error => { if ((error as NodeJS.ErrnoException).code === "EEXIST") return null; throw error; });
-    if (handle) { try { await handle.writeFile(new Date().toISOString() + "\n"); } finally { await handle.close(); } }
     const state = await jsonFile<DurableTaskState>(this.runRoot, path.join(dir, "task.json"));
     if (state.unitName && state.unitName !== `devspace-task-${run}`) throw new Error("Unexpected task unit identity");
     if (state.runnerPid) {
       const { readFile } = await import("node:fs/promises");
       const args = (await readFile(`/proc/${state.runnerPid}/cmdline`, "utf8")).split("\0");
       if (!args.some(arg => /durable-task-runner\.(js|ts)$/.test(arg)) || !args.includes(path.join(parent, "request.json"))) throw new Error("Runner identity changed; refresh state");
+    }
+    // Publish the pre-launch marker only after checking any existing runner.
+    const handle = await open(path.join(parent, "cancel.requested"), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+      .catch(error => { if ((error as NodeJS.ErrnoException).code === "EEXIST") return null; throw error; });
+    if (handle) { try { await handle.writeFile(new Date().toISOString() + "\n"); } finally { await handle.close(); } }
+    if (state.runnerPid) {
       // Existing cancellation stops its own systemd unit/process group and records completion.
       await new DurableTaskManager({ runRoot: this.runRoot }).cancel(state.root, state.taskId);
     }

@@ -112,8 +112,17 @@ test("real detached task is visible, output follows, cancel reaches terminal rec
   }});
   t.after(()=>{if(runner?.pid)try{process.kill(-runner.pid,"SIGTERM");}catch{}});
   const task=await manager.start({workspaceId:"ws_test",workspaceRoot:f.project,cwd:f.project,command:`exec ${process.execPath} -e 'console.log("monitor-test-start");setInterval(()=>console.log("tick"),250)'`},1000);
-  const reader=new ExecutionReader(f.runs,[f.project]);let rows=(await reader.sample()).executions;assert.equal(rows[0].status,"working");assert.equal(rows[0].canCancel,true);assert.match((await reader.output(task.runId)).text,/monitor-test-start/);
-  const result=await reader.cancel(task.runId);assert.equal(result.status,"cancel_requested");
+  const reader=new ExecutionReader(f.runs,[f.project]);let rows=(await reader.sample()).executions;assert.equal(rows[0].status,"working");assert.match((await reader.output(task.runId)).text,/monitor-test-start/);
+  assert.equal(rows[0].canCancel, process.platform === "linux");
+  if (process.platform === "linux") {
+    const result = await reader.cancel(task.runId);
+    assert.equal(result.status, "cancel_requested");
+  } else {
+    await assert.rejects(() => reader.cancel(task.runId), /without verified Linux process identity/);
+    const day = task.runId.slice(4, 12).replace(/^(....)(..)(..)$/, "$1-$2-$3");
+    await assert.rejects(() => readFile(path.join(f.runs, day, task.runId, "cancel.requested")), { code: "ENOENT" });
+    await manager.cancel(f.project, task.taskId);
+  }
   for(let i=0;i<40;i++){rows=(await reader.sample()).executions;if(rows[0].status==="cancelled")break;await new Promise(r=>setTimeout(r,100));}
   assert.equal(rows[0].status,"cancelled");assert.equal(rows[0].canCancel,false);
 });
