@@ -214,21 +214,17 @@ try {
     headers: { cookie: `${cookie}invalid` },
   });
   assert.equal(invalidSession.status, 401);
-  const browserArgs = [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--virtual-time-budget=1800", "--dump-dom", `${localBase}/console`,
-  ];
-  const browserOptions = { encoding: "utf8" as const, timeout: 15_000, maxBuffer: 2 * 1024 * 1024 };
-  let browser = spawnSync("google-chrome", browserArgs, browserOptions);
-  if ((browser.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-    browser = spawnSync("chromium", browserArgs, browserOptions);
-  }
-  const browserRendered = browser.status === 0
-    && browser.stdout.includes("login-panel") && browser.stdout.includes("进入控制台");
-  if (browser.status === 0 && !browserRendered) {
-    throw new Error("Chrome rendered the Console page without the expected login UI");
-  }
-  if (browser.status !== 0) {
+  const browserExecutable = process.env.SYNREX_QA_BROWSER ?? "google-chrome";
+  const browserVersion = spawnSync(browserExecutable, ["--version"], { timeout: 5_000, stdio: "ignore" });
+  let browserRendered = false;
+  if (browserVersion.status === 0 || process.env.SYNREX_QA_BROWSER) {
+    const browser = spawnSync(process.execPath, ["--import", "tsx", "scripts/oauth-enrollment-browser-qa.ts", `${localBase}/console`], {
+      env, encoding: "utf8", timeout: 35_000,
+    });
+    assert.equal(browser.status, 0, `Console browser smoke failed: ${browser.stderr?.slice(-1200) ?? browser.error}`);
+    assert.equal(JSON.parse(browser.stdout).consoleLoginRendered, true);
+    browserRendered = true;
+  } else {
     console.error("Optional headless browser QA unavailable; HTTP auth/data QA still enforced.");
   }
   const result = await runAuthenticatedProbe(env, peerArgs);

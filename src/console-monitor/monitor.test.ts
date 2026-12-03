@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, readFile, rm, rename, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -17,7 +17,7 @@ import { buildTrace } from "./trace-view.js";
 import { PeerSampler, validatePeerConfig } from "./peers.js";
 
 async function fixture(t: { after: (fn:()=>unknown)=>void }) {
-  const dir = await mkdtemp(path.join(tmpdir(), "synrex-monitor-"));
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "synrex-monitor-")));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const runs=path.join(dir,"runs"), state=path.join(dir,"state"), project=path.join(dir,"project");
   await Promise.all([mkdir(runs),mkdir(state),mkdir(project)]);
@@ -72,12 +72,34 @@ test("HTTP login, stream, CSRF rejection, read-only cancellation and diagnostic 
   assert.equal((await fetch(base+"/console/api/snapshot")).status,401);
   const login=await fetch(base+"/console/api/login",{method:"POST",headers:{Origin:"http://localhost:4318","Content-Type":"application/json"},body:JSON.stringify({password:"test-owner-password-123"})});assert.equal(login.status,200);
   const cookie=login.headers.get("set-cookie")!.split(";")[0];
-  const snapshot=await fetch(base+"/console/api/snapshot",{headers:{cookie}});assert.equal(snapshot.status,200);assert.ok((await snapshot.json()).resources.processes.length);
+  const snapshot=await fetch(base+"/console/api/snapshot",{headers:{cookie}});assert.equal(snapshot.status,200);
+  const { resources } = await snapshot.json();
+  assert.ok(resources.cores > 0);
+  assert.equal(resources.processes.length > 0, process.platform === "linux");
   const abort=new AbortController();const stream=await fetch(base+"/console/api/events",{headers:{cookie},signal:abort.signal});assert.equal(stream.status,200);const reader=stream.body!.getReader();assert.match(new TextDecoder().decode((await reader.read()).value),/event: snapshot/);abort.abort();
-  const secondAbort=new AbortController();const secondStream=await fetch(base+"/console/api/events",{headers:{cookie},signal:secondAbort.signal});
-  const secondReader=secondStream.body!.getReader();await secondReader.read();
-  await collector.sample();let patch="";for(let i=0;i<4&&!patch.includes("event: patch");i++)patch+=new TextDecoder().decode((await secondReader.read()).value);
-  assert.match(patch,/event: patch/);assert.match(patch,/"changed":/);secondAbort.abort();
+  const secondAbort=new AbortController();const secondStream=await fetch(base+"/console/api/events", {
+    headers:{cookie},signal:AbortSignal.any([secondAbort.signal, AbortSignal.timeout(8_000)]),
+  });
+  const secondReader=secondStream.body!.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let patch = "";
+  try {
+    await collector.sample();
+    while (!patch) {
+      const { value, done } = await secondReader.read();
+      assert.equal(done, false, "SSE stream closed before a patch event");
+      pending += decoder.decode(value, { stream: true });
+      let boundary = pending.indexOf("\n\n");
+      while (boundary >= 0) {
+        const event = pending.slice(0, boundary);
+        pending = pending.slice(boundary + 2);
+        if (event.startsWith("event: patch\n")) patch = event;
+        boundary = pending.indexOf("\n\n");
+      }
+    }
+    assert.ok(patch.includes('"changed":'), "Complete patch frame includes a change map");
+  } finally { secondAbort.abort(); }
   const action=await fetch(base+"/console/api/cancel/run_test",{method:"POST",headers:{cookie,Origin:"http://evil.example","Content-Type":"application/json","Idempotency-Key":"test-key-123"},body:"{}"});assert.equal(action.status,403);
   const denied=await fetch(base+"/console/api/cancel/run_test",{method:"POST",headers:{cookie,Origin:"http://localhost:4318","Content-Type":"application/json","Idempotency-Key":"test-key-123"},body:"{}"});assert.equal(denied.status,409);
   assert.equal((await fetch(base+"/console/api/export",{headers:{cookie}})).status,200);

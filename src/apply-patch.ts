@@ -190,12 +190,11 @@ function isInside(root: string, path: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-async function resolveConfinedPath(root: string, input: string): Promise<string> {
+async function resolveConfinedPath(rootPath: string, input: string): Promise<string> {
   if (!input || input.includes("\0") || isAbsolute(input)) {
     throw patchError(`path must be relative to the workspace: ${input}`);
   }
 
-  const rootPath = await realpath(root);
   const target = resolve(rootPath, input);
   if (!isInside(rootPath, target)) {
     throw patchError(`path escapes the workspace: ${input}`);
@@ -341,11 +340,12 @@ export async function isSamePatchFile(
 }
 
 export async function applyPatch(
-  root: string,
+  workspaceRoot: string,
   patch: string,
   options: { beforeCommit?: () => Promise<void> } = {},
 ): Promise<ApplyPatchResult> {
   const actions = parsePatch(patch);
+  const root = await realpath(workspaceRoot);
   const results: AppliedPatchFile[] = [];
   const patches: string[] = [];
   const staged = new Map<string, StagedTextFile>();

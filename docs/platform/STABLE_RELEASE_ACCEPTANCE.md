@@ -20,7 +20,7 @@ pnpm audit --prod --audit-level high --registry https://registry.npmjs.org
 cmp pnpm-lock.yaml deploy/release-lock.yaml
 ```
 
-The package-install test builds from source. If running only release verification, run `pnpm build` before the last two build-dependent checks. `verify:release` creates fresh loopback-only Core, ingress and peer processes with independent config and SQLite. It checks real HTTP OAuth, authenticated MCP, two-process peer routing, the durable-task and workflow receipt through restart, and rejection from a different workspace. Record optional Chrome rendering separately. Running this command requires neither an owner config nor a production credential.
+The package-install test builds from source. If running only release verification, run `pnpm build` before `release:source-check` and `verify:release`. `verify:release` creates fresh loopback-only Core, ingress and peer processes with independent config and SQLite. It checks real HTTP OAuth, authenticated MCP, two-process peer routing, the durable-task and workflow receipt through restart, and rejection from a different workspace. For mandatory login-page rendering, set `SYNREX_QA_BROWSER` to a working Chrome or Chromium executable. Running this command requires neither an owner config nor a production credential.
 
 Ubuntu's full supported CI also sets `DEVSPACE_REQUIRE_PI_SANDBOX=1` and supplies bubblewrap, ripgrep, socat and native namespace support. A runner that cannot execute the Pi or nested Antigravity check must report that limit. Preserve the existing native CI gates.
 

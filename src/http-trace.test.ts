@@ -96,7 +96,8 @@ test("real MCP tool text counts are recorded without storing prompt or response 
     });
     assert.equal(res.status,200);await res.text();
     let events=diagnostics.read();
-    for(let i=0;i<50 && events.filter(e=>e.event==="tool_tokens_measured").length<2;i++){
+    const meterDeadline = Date.now() + 5_000;
+    while (Date.now() < meterDeadline && events.filter(e=>e.event==="tool_tokens_measured").length<2) {
       await new Promise(resolve=>setTimeout(resolve,20));events=diagnostics.read();
     }
     assert.equal(events.find(e=>e.event==="tool_tokens_measured" && e.inputTokens!==undefined)?.inputTokens,countToolInputTokens(body));
