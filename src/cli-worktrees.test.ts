@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { openDatabase } from "./db/client.js";
 import { writeTestDevspaceConfig } from "./test-support/config.test.js";
@@ -100,6 +103,45 @@ test("worktrees prune removes only managed worktrees unused for three days", asy
   assert.match(preview.stdout, /Would prune 1 safe, stale managed worktree\./);
   assert.match(preview.stdout, /Eligible: ws_old/);
   assert.equal(await pathExists(oldWorktree), true, "Dry-run must not mutate Git or workspace state");
+
+  const listener = createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  assert.ok(address && typeof address !== "string");
+  const closed = once(listener, "close");
+  listener.close();
+  await closed;
+  const serveEnv = writeTestDevspaceConfig(configDir, {
+    server: { port: address.port },
+    workspaces: { allowedRoots: [sourceRoot], worktreeRoot },
+    storage: { stateDir },
+    logging: { level: "info", format: "json" },
+  });
+  const child = spawn(process.execPath, ["--import", "tsx", cliPath, "serve"], {
+    env: { ...process.env, ...serveEnv, SYNREX_CORE_LISTEN_PORT: "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += String(chunk); });
+  child.stderr.on("data", (chunk) => { output += String(chunk); });
+  const stopped = once(child, "close");
+  try {
+    const deadline = Date.now() + 20_000;
+    while (!output.includes("synrex listening") && child.exitCode === null && Date.now() < deadline) {
+      await delay(50);
+    }
+    assert.match(output, /synrex listening/);
+    const health = await fetch(`http://127.0.0.1:${address.port}/healthz`, { signal: AbortSignal.timeout(2_000) });
+    assert.equal(health.status, 200);
+    await health.arrayBuffer();
+    assert.doesNotMatch(output, /managed_worktree_cleanup_preview/, "Startup must not scan eligible worktrees");
+    assert.equal(await pathExists(oldWorktree), true);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    const force = setTimeout(() => child.kill("SIGKILL"), 3_000);
+    try { await stopped; } finally { clearTimeout(force); }
+  }
 
   const { stdout } = await execFileAsync(
     process.execPath,
