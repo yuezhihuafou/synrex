@@ -178,8 +178,10 @@ test("task ownership is enforced", async () => {
       /does not belong to workspace/,
     );
     assert.ok(runner);
-    await runner;
-    assert.equal((await manager.get(process.cwd(), snapshot.taskId)).status, "completed");
+    const exitCode = await runner;
+    const state = await manager.get(process.cwd(), snapshot.taskId);
+    assert.equal(exitCode, 0, state.statusMessage);
+    assert.equal(state.status, "completed", state.statusMessage);
   } finally {
     await runner?.catch(() => undefined);
     await rm(root, { recursive: true, force: true });
