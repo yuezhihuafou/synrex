@@ -94,7 +94,8 @@ export function withMultiNodeRouting(
           const embeddedTaskId = compatTaskId(name, input);
           const requestedTaskId = typeof input.taskId === "string" ? input.taskId : embeddedTaskId;
           const taskRoute = requestedTaskId ? options.store.resolveTask(requestedTaskId) : undefined;
-          if (taskRoute && (taskRoute.nodeId !== options.localNodeId || taskRoute.workspaceId !== workspaceId)) {
+          if (taskRoute && (taskRoute.nodeId !== options.localNodeId
+            || (taskRoute.workspaceId !== workspaceId && !isTaskReceiptRead(name, input)))) {
             throw new Error(`Task ${requestedTaskId} does not belong to workspace ${workspaceId}.`);
           }
           const localInput: Record<string, unknown> = { ...input, workspaceId: localWorkspaceId };
@@ -115,8 +116,9 @@ export function withMultiNodeRouting(
         const taskRoute = requestedTaskId
           ? options.store.resolveTask(requestedTaskId)
           : undefined;
-        if (taskRoute && (taskRoute.nodeId !== route.nodeId || taskRoute.workspaceId !== workspaceId)) {
-          throw new Error(`Task ${input.taskId} does not belong to workspace ${workspaceId}.`);
+        if (taskRoute && (taskRoute.nodeId !== route.nodeId
+          || (taskRoute.workspaceId !== workspaceId && !isTaskReceiptRead(name, input)))) {
+          throw new Error(`Task ${requestedTaskId} does not belong to workspace ${workspaceId}.`);
         }
         const remoteArguments = taskRoute
           ? typeof input.taskId === "string"
@@ -244,6 +246,14 @@ function compatTaskId(
     /^devspace-task\s+(?:get|wait|final|cancel)\s+(task_(?:[0-9a-f]{16}|[0-9a-f]{32}|[0-9a-f-]{36}))$/i,
   );
   return match?.[1];
+}
+
+function isTaskReceiptRead(toolName: string, input: Record<string, unknown>): boolean {
+  // Reopening the same checkout may create a new workspace session ID. The
+  // task owner still checks the caller's resolved root against the task root.
+  // Keep the recorded route and the original-session requirement for writes.
+  return toolName === "task_get" || toolName === "task_wait"
+    || (Boolean(compatTaskId(toolName, input)) && !/^devspace-task\s+cancel\s+/i.test(String(input.cmd).trim()));
 }
 
 function isCompatTaskWait(toolName: string, input: Record<string, unknown>): boolean {

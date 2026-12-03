@@ -397,6 +397,7 @@ test("migrated coordinator preserves global workspace/task IDs while executing l
   for (const name of ["read", "task_get", "task_wait", "exec_command"]) {
     (routed.registerTool as unknown as (n: string, d: unknown, h: (i: Record<string, unknown>) => unknown) => unknown)(name, {}, (input) => {
       inputs.push(input);
+      if (input.workspaceId === "ws_other_local") throw new Error("Task does not belong to the workspace root");
       return { structuredContent: { workspaceId: input.workspaceId, ...(name === "read" ? {} : { taskId: "task_original" }) }, content: [{ type: "text", text: "workspace ws_original" }] };
     });
   }
@@ -409,8 +410,19 @@ test("migrated coordinator preserves global workspace/task IDs while executing l
   await handlers.get("exec_command")!({ workspaceId: "ws_global", cmd: `devspace-task get ${globalTaskId}` }, {});
   assert.equal(inputs.at(-1)?.cmd, "devspace-task get task_original");
   assert.equal(store.resolveTask(globalTaskId)?.localTaskId, "task_original");
+  store.bindWorkspace({ workspaceId: "ws_resumed", nodeId: local.id, localWorkspaceId: "ws_resumed_local" });
+  const resumed = await handlers.get("task_get")!({ workspaceId: "ws_resumed", taskId: globalTaskId }, {}) as typeof task;
+  assert.equal(resumed.structuredContent.taskId, globalTaskId);
+  assert.equal(inputs.at(-1)?.workspaceId, "ws_resumed_local");
+  await assert.rejects(async () => handlers.get("exec_command")!({
+    workspaceId: "ws_resumed", cmd: `devspace-task cancel ${globalTaskId}`,
+  }, {}), /does not belong/);
+  assert.equal(store.resolveTask(globalTaskId)?.workspaceId, "ws_global", "Recovery must not rebind the old receipt");
   store.bindWorkspace({ workspaceId: "ws_other", nodeId: local.id, localWorkspaceId: "ws_other_local" });
-  await assert.rejects(async () => handlers.get("task_get")!({ workspaceId: "ws_other", taskId: globalTaskId }, {}), /does not belong/);
+  await assert.rejects(async () => handlers.get("task_get")!({ workspaceId: "ws_other", taskId: globalTaskId }, {}), /does not belong to the workspace root/);
+  const differentNode = store.registerRemoteNode({ id: "node_other", platform: local.platform, capabilities: local.capabilities });
+  store.bindWorkspace({ workspaceId: "ws_elsewhere", nodeId: differentNode.id, localWorkspaceId: "ws_elsewhere_local" });
+  await assert.rejects(async () => handlers.get("task_wait")!({ workspaceId: "ws_elsewhere", taskId: globalTaskId }, {}), /does not belong/);
 });
 
 test("MCP mount proxy calls are routed to the node that owns the workspace", async (t) => {
