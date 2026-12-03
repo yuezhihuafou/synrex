@@ -36,15 +36,10 @@ test("peer control HTTP honors proxy variables without Node startup flags and by
   });
   const proxyPort = (proxy.address() as { port: number }).port;
   const localPort = (local.address() as { port: number }).port;
+  for (const key of Object.keys(saved)) delete process.env[key];
   process.env.HTTP_PROXY = `http://127.0.0.1:${proxyPort}`;
   process.env.HTTPS_PROXY = `http://127.0.0.1:${proxyPort}`;
   process.env.NO_PROXY = "";
-  delete process.env.NODE_USE_ENV_PROXY;
-  delete process.env.http_proxy;
-  delete process.env.https_proxy;
-  delete process.env.all_proxy;
-  delete process.env.ALL_PROXY;
-  delete process.env.no_proxy;
   const createWorker = (gatewayUrl: string) => new NodeWorkerClient({
     gatewayUrl,
     node: {

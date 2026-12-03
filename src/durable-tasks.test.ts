@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -19,12 +19,20 @@ test("durable task runner persists output and terminal metadata", async () => {
     const runDir = path.join(root, "2026-09-14", runId);
     await mkdir(runDir, { recursive: true });
     const requestPath = path.join(runDir, "request.json");
+    let executable = node;
+    if (process.platform === "win32") {
+      const directory = path.join(root, "node executable with spaces");
+      await mkdir(directory);
+      const copiedNode = path.join(directory, "node.exe");
+      await copyFile(process.execPath, copiedNode);
+      executable = `"${copiedNode}"`;
+    }
     const request: DurableTaskRequest = {
       schemaVersion: 2,
       taskId: "task_11111111-1111-4111-8111-111111111111",
       runId,
       workspaceId: "workspace-a",
-      command: `${node} -e "console.log('durable-runner-ok')"`,
+      command: `${executable} -e "console.log('durable-runner-ok')"`,
       cwd: process.cwd(),
       root: process.cwd(),
       runRoot: root,
