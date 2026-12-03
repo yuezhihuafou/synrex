@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, opendir, realpath, stat } from "node:fs/promises";
+import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 export async function entries(dir: string, limit = 2048): Promise<string[]> {
@@ -19,10 +19,19 @@ export async function boundedRead(root: string, file: string, maxBytes: number, 
   const canonicalRoot = await realpath(root);
   const parent = await realpath(path.dirname(file));
   if (parent !== canonicalRoot && !parent.startsWith(canonicalRoot + path.sep)) throw new Error("Outside source root");
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const source = path.join(parent, path.basename(file));
+  const before = await lstat(source);
+  if (!before.isFile()) throw new Error("Not a regular file");
+  const handle = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const info = await handle.stat();
-    if (!info.isFile()) throw new Error("Not a regular file");
+    // O_NOFOLLOW is unavailable on some platforms. Confirm the opened file
+    // still matches the regular file checked above before returning any bytes.
+    const after = await lstat(source);
+    if (!info.isFile() || !after.isFile() || before.dev !== info.dev || before.ino !== info.ino
+      || after.dev !== info.dev || after.ino !== info.ino || await realpath(parent) !== parent) {
+      throw new Error("Source file changed while opening");
+    }
     if (!tail && info.size > maxBytes) throw new Error("Metadata exceeds bound");
     const length = Math.min(info.size, maxBytes);
     const bytes = Buffer.alloc(length);

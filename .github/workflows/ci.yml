@@ -124,6 +124,9 @@ jobs:
         run: |
           pnpm typecheck
           node --test deploy/portable-install.test.mjs deploy/portable-service.test.mjs
+      - name: Verify Windows log containment and SQLite cleanup
+        if: matrix.os == 'windows-latest'
+        run: node --import tsx --test --test-name-pattern 'bounded output rejects|coding workflow survives|persistent statistics|incremental trace' src/console-monitor/monitor.test.ts src/coding-workflows.test.ts
       - name: Validate packed CLI entrypoints
         run: pnpm test:package-install
       - name: Install, activate and verify the candidate tarball on native OS
