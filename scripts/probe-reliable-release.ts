@@ -5,13 +5,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer as createTcpServer } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { parse } from "jsonc-parser";
+import { defaultDevspaceConfig } from "../src/config-schema.js";
 import { expectedToolNames } from "../src/tool-surface-manifest.js";
 
 const release = resolve(process.argv[2] ?? "");
@@ -25,12 +26,11 @@ for (const required of [
   const asset = await stat(join(release, required)).catch(() => null);
   if (!asset) throw new Error(`Incomplete QA release: missing ${required}`);
 }
-const originalConfigDir = process.env.DEVSPACE_CONFIG_DIR;
-if (!originalConfigDir) throw new Error("Set DEVSPACE_CONFIG_DIR to the current owner config directory");
 const scratch = await mkdtemp(join(tmpdir(), "devspace-reliable-qa-"));
 const configDir = join(scratch, "config");
 const stateDir = join(scratch, "state");
 let server: ChildProcess | undefined;
+let peer: ChildProcess | undefined;
 
 async function freePort(): Promise<number> {
   const probe = createTcpServer();
@@ -54,24 +54,17 @@ async function waitForServer(url: string, child: ChildProcess): Promise<void> {
   throw new Error("Candidate did not become healthy on QA loopback listener");
 }
 
-async function stopCandidate(): Promise<void> {
-  const processToStop = server;
-  if (!processToStop?.pid) return;
-  server = undefined;
-  if (processToStop.exitCode !== null) return;
-  try {
-    if (process.platform !== "win32") process.kill(-processToStop.pid, "SIGTERM");
-    else processToStop.kill("SIGTERM");
-  } catch { return; }
-  await Promise.race([
-    new Promise<void>((done) => processToStop.once("exit", () => done())),
-    delay(2000),
-  ]);
+async function stopChild(child?: ChildProcess): Promise<void> {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const escalated = setTimeout(() => child.kill("SIGKILL"), 2_000);
+  try { await exited; } finally { clearTimeout(escalated); }
 }
 
-async function runAuthenticatedProbe(env: NodeJS.ProcessEnv, resumeId?: string) {
+async function runAuthenticatedProbe(env: NodeJS.ProcessEnv, peerArgs: string[], resumeId?: string) {
   // QA must not trigger package-manager installs or alter candidate dependencies.
-  const child = spawn(process.execPath, ["--import", "tsx", "scripts/probe-live-schema.ts"], {
+  const child = spawn(process.execPath, ["--import", "tsx", "scripts/probe-live-schema.ts", ...peerArgs], {
     env: {
       ...env,
       DEVSPACE_QA_WORKFLOW_PROBE: "1",
@@ -97,8 +90,10 @@ async function runAuthenticatedProbe(env: NodeJS.ProcessEnv, resumeId?: string) 
     qaDurableTaskRecovered?: boolean;
     qaMailboxDelivered?: boolean;
     qaFinalBarrierVerified?: boolean;
+    qaPeerRoundtrip?: boolean;
   };
   assert.equal(result.toolCount, expectedToolNames("codex").length);
+  assert.equal(result.qaPeerRoundtrip, true);
   if (!resumeId) {
     assert.equal(result.qaMailboxDelivered, true, "Normal tool reply must carry completion mailbox event");
     assert.equal(result.qaFinalBarrierVerified, true, "Legacy final barrier must complete over HTTP");
@@ -110,43 +105,65 @@ async function runAuthenticatedProbe(env: NodeJS.ProcessEnv, resumeId?: string) 
 try {
   await mkdir(configDir, { recursive: true, mode: 0o700 });
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
-  const raw = await readFile(join(originalConfigDir, "config.jsonc"), "utf8");
-  const config = parse(raw) as {
-    server: Record<string, unknown>;
-    storage: Record<string, unknown>;
-    oauth: Record<string, unknown>;
-    cluster: Record<string, unknown>;
-    workspaces: Record<string, unknown>;
-  };
-  assert.ok(config?.server && config.storage && config.oauth && config.cluster && config.workspaces);
+  const config = defaultDevspaceConfig();
   const port = await freePort();
   const localBase = `http://127.0.0.1:${port}`;
-  Object.assign(config.server, {
-    host: "127.0.0.1", port, publicBaseUrl: localBase,
-    allowedHosts: [], trustProxy: false,
-  });
+  const otherRoot = join(scratch, "other-workspace");
+  await mkdir(otherRoot, { mode: 0o700 });
+  Object.assign(config.server, { port, publicBaseUrl: localBase });
+  Object.assign(config.cluster, { role: "coordinator", pollWaitMs: 1000, heartbeatMs: 1000 });
   config.storage.stateDir = stateDir;
-  // QA runs the probe from the source tree whose exact compiled schema is
-  // under test. Permit this tree only in the throwaway private configuration,
-  // never by changing the live owner's allowed root list.
-  const existingRoots = Array.isArray(config.workspaces.allowedRoots)
-    ? config.workspaces.allowedRoots as string[] : [];
-  config.workspaces.allowedRoots = [...new Set([...existingRoots, process.cwd()])];
-  config.oauth.allowedResourceUrls = [];
-  Object.assign(config.cluster, { role: "standalone", gatewayUrl: null, placementRules: [] });
+  config.workspaces.allowedRoots = [process.cwd(), otherRoot];
+  config.workspaces.worktreeRoot = join(scratch, "worktrees");
+  config.skills.agentDir = join(scratch, "agents");
   await writeFile(join(configDir, "config.jsonc"), JSON.stringify(config, null, 2), { mode: 0o600 });
+  const ownerToken = randomBytes(32).toString("base64url");
+  const nodeJoinToken = randomBytes(32).toString("base64url");
   await writeFile(join(configDir, "auth.json"), JSON.stringify({
-    ownerToken: randomBytes(32).toString("base64url"),
-    nodeJoinToken: randomBytes(32).toString("base64url"),
+    ownerToken, nodeJoinToken,
   }), { mode: 0o600 });
   // The caller may itself be a relocated production Core (:7677). This
   // disposable QA instance must use its independently selected loopback port.
-  const env = { ...process.env, DEVSPACE_CONFIG_DIR: configDir, DEVSPACE_COMPACT_RUN_ROOT: join(scratch, "runs") };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, DEVSPACE_CONFIG_DIR: configDir, DEVSPACE_COMPACT_RUN_ROOT: join(scratch, "runs"),
+    DEVSPACE_QA_OTHER_WORKSPACE: otherRoot,
+  };
   delete env.SYNREX_CORE_LISTEN_PORT;
+  delete env.DEVSPACE_OAUTH_OWNER_TOKEN;
+  delete env.DEVSPACE_NODE_JOIN_TOKEN;
+  delete env.DEVSPACE_NODE_TOKEN;
+  delete env.DEVSPACE_QA_WORKFLOW_RESUME_ID;
   server = spawn(process.execPath, [join(release, "dist/cli.js"), "serve"], {
-    env, stdio: "ignore", detached: process.platform !== "win32",
+    env, stdio: "ignore",
   });
   await waitForServer(localBase, server);
+  const peerConfigDir = join(scratch, "peer-config");
+  const peerRoot = join(scratch, "peer-workspace");
+  const peerPort = await freePort();
+  const peerAlias = "isolated-qa-peer";
+  const marker = randomBytes(16).toString("hex");
+  const peerConfig = defaultDevspaceConfig();
+  peerConfig.server.port = peerPort;
+  peerConfig.cluster.pollWaitMs = 1000;
+  peerConfig.cluster.heartbeatMs = 1000;
+  peerConfig.storage.stateDir = join(scratch, "peer-state");
+  peerConfig.workspaces.allowedRoots = [peerRoot];
+  peerConfig.workspaces.worktreeRoot = join(scratch, "peer-worktrees");
+  peerConfig.skills.agentDir = join(scratch, "peer-agents");
+  await mkdir(peerConfigDir, { mode: 0o700 });
+  await mkdir(peerRoot, { mode: 0o700 });
+  await writeFile(join(peerRoot, "peer-marker.txt"), marker);
+  await writeFile(join(peerConfigDir, "config.jsonc"), JSON.stringify(peerConfig), { mode: 0o600 });
+  await writeFile(join(peerConfigDir, "auth.json"), JSON.stringify({ ownerToken: randomBytes(32).toString("base64url") }), { mode: 0o600 });
+  const peerEnv = { ...env, DEVSPACE_CONFIG_DIR: peerConfigDir, DEVSPACE_COMPACT_RUN_ROOT: join(scratch, "peer-runs") };
+  const cli = join(release, "dist/cli.js");
+  const joined = spawnSync(process.execPath, [cli, "nodes", "connect", localBase, "--token", nodeJoinToken, "--alias", peerAlias], {
+    env: peerEnv, timeout: 10_000, stdio: "ignore",
+  });
+  assert.equal(joined.status, 0, "Isolated peer CLI enrollment failed");
+  peer = spawn(process.execPath, [cli, "serve"], { env: peerEnv, stdio: "ignore" });
+  await waitForServer(`http://127.0.0.1:${peerPort}`, peer);
+  const peerArgs = ["--peer", peerAlias, peerRoot, hostname(), marker];
   const unauth = await fetch(`${localBase}/mcp`);
   assert.equal(unauth.status, 401, "QA endpoint must reject unauthenticated access");
   // Separate owner-authenticated, read-only browser management surface.
@@ -162,7 +179,6 @@ try {
     body: JSON.stringify({ password: "wrong" }),
   });
   assert.equal(noOrigin.status, 403, "Login without same-origin proof must fail");
-  const authData = JSON.parse(await readFile(join(configDir, "auth.json"), "utf8")) as { ownerToken: string };
   const badLogin = await fetch(`${localBase}/console/api/login`, {
     method: "POST", headers: { origin: localBase, "content-type": "application/json" },
     body: JSON.stringify({ password: "wrong" }),
@@ -170,7 +186,7 @@ try {
   assert.equal(badLogin.status, 401);
   const loggedIn = await fetch(`${localBase}/console/api/login`, {
     method: "POST", headers: { origin: localBase, "content-type": "application/json" },
-    body: JSON.stringify({ password: authData.ownerToken }),
+    body: JSON.stringify({ password: ownerToken }),
   });
   assert.equal(loggedIn.status, 200);
   const cookie = loggedIn.headers.get("set-cookie")?.split(";", 1)[0];
@@ -198,25 +214,26 @@ try {
     headers: { cookie: `${cookie}invalid` },
   });
   assert.equal(invalidSession.status, 401);
-  const browser = spawnSync("google-chrome", [
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-    "--virtual-time-budget=1800", "--dump-dom", `${localBase}/console`,
-  ], { encoding: "utf8", timeout: 15_000, maxBuffer: 2 * 1024 * 1024 });
-  const browserRendered = browser.status === 0
-    && browser.stdout.includes("login-panel") && browser.stdout.includes("进入控制台");
-  if (browser.status === 0 && !browserRendered) {
-    throw new Error("Chrome rendered the Console page without the expected login UI");
-  }
-  if (browser.status !== 0) {
+  const browserExecutable = process.env.SYNREX_QA_BROWSER ?? "google-chrome";
+  const browserVersion = spawnSync(browserExecutable, ["--version"], { timeout: 5_000, stdio: "ignore" });
+  let browserRendered = false;
+  if (browserVersion.status === 0 || process.env.SYNREX_QA_BROWSER) {
+    const browser = spawnSync(process.execPath, ["--import", "tsx", "scripts/oauth-enrollment-browser-qa.ts", `${localBase}/console`], {
+      env, encoding: "utf8", timeout: 35_000,
+    });
+    assert.equal(browser.status, 0, `Console browser smoke failed: ${browser.stderr?.slice(-1200) ?? browser.error}`);
+    assert.equal(JSON.parse(browser.stdout).consoleLoginRendered, true);
+    browserRendered = true;
+  } else {
     console.error("Optional headless browser QA unavailable; HTTP auth/data QA still enforced.");
   }
-  const result = await runAuthenticatedProbe(env);
-  await stopCandidate();
+  const result = await runAuthenticatedProbe(env, peerArgs);
+  await stopChild(server);
   server = spawn(process.execPath, [join(release, "dist/cli.js"), "serve"], {
-    env, stdio: "ignore", detached: process.platform !== "win32",
+    env, stdio: "ignore",
   });
   await waitForServer(localBase, server);
-  const resumed = await runAuthenticatedProbe(env, result.qaWorkflowId);
+  const resumed = await runAuthenticatedProbe(env, peerArgs, result.qaWorkflowId);
   assert.equal(resumed.qaWorkflowId, result.qaWorkflowId);
   assert.equal(resumed.qaDurableTaskRecovered, true);
   // The private timeline is intentionally bounded and independent of journald.
@@ -250,6 +267,7 @@ try {
     completionMailboxDelivered: result.qaMailboxDelivered,
     finalBarrierVerified: result.qaFinalBarrierVerified,
     persistedThroughRestart: true, durableTaskThroughRestart: true,
+    peerRoundtripThroughRestart: true,
     duplicateCreateSafe: true, checkpointReplaySafe: true,
     boundedDiagnosticLog: true, correlatedDiagnosticCli: true,
     fullServerPhaseTrace: true, perRunLifecycleTrace: true,
@@ -257,6 +275,6 @@ try {
       browserRendered },
   }));
 } finally {
-  await stopCandidate();
+  await Promise.all([stopChild(peer), stopChild(server)]);
   await rm(scratch, { recursive: true, force: true });
 }

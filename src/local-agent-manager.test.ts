@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Panic, Result, type Result as BetterResult } from "better-result";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { LocalAgentManager } from "./local-agent-manager.js";
@@ -21,8 +21,8 @@ import { LocalAgentStore } from "./local-agent-store.js";
 import { LocalAgentEvidenceStore } from "./local-agent-evidence.js";
 import type { SubagentsConfig } from "./local-agent-config.js";
 
-const root = await mkdtemp(join(tmpdir(), "devspace-agent-manager-test-"));
-const directRoot = await mkdtemp(join(tmpdir(), "devspace-direct-agent-manager-test-"));
+const root = await realpath(await mkdtemp(join(tmpdir(), "devspace-agent-manager-test-")));
+const directRoot = await realpath(await mkdtemp(join(tmpdir(), "devspace-direct-agent-manager-test-")));
 const stateDir = join(root, "state");
 const scope = { workspaceId: "ws_test", workspaceRoot: root };
 const profile: LocalAgentProfile = {

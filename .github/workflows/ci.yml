@@ -64,6 +64,14 @@ jobs:
       - name: Package install smoke test
         run: pnpm test:package-install
 
+      - name: Release and ingress regression tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -m unittest discover -s tests -v
+          node --test scripts/ingress-gate.test.mjs
+          pnpm release:source-check
+          pnpm verify:release
+
       - name: Doctor
         run: node dist/cli.js doctor
 
@@ -116,6 +124,12 @@ jobs:
         run: |
           pnpm typecheck
           node --test deploy/portable-install.test.mjs deploy/portable-service.test.mjs
+      - name: Verify Windows log containment and SQLite cleanup
+        if: matrix.os == 'windows-latest'
+        run: node --import tsx --test --test-name-pattern 'bounded output rejects|coding workflow survives|persistent statistics|incremental trace' src/console-monitor/monitor.test.ts src/coding-workflows.test.ts
+      - name: Verify Windows durable commands, proxy routing and OAuth cleanup
+        if: matrix.os == 'windows-latest'
+        run: node --import tsx --test --test-name-pattern 'durable task runner persists|durable task manager returns|nonzero command|task ownership is enforced|high-volume output|local node identity is stable|peer control HTTP honors|Explicit owner restriction' src/durable-tasks.test.ts src/multinode/store.test.ts src/multinode/worker-client.test.ts src/server-oauth.test.ts
       - name: Validate packed CLI entrypoints
         run: pnpm test:package-install
       - name: Install, activate and verify the candidate tarball on native OS

@@ -10,20 +10,27 @@ import { registerSynrexConsole } from "../src/console-router.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus } from "../src/oauth-enrollment.js";
 import type { ServerConfig } from "../src/config.js";
 
+const consoleUrl = process.argv[2] ? new URL(process.argv[2]) : undefined;
+if (consoleUrl && (consoleUrl.protocol !== "http:" || consoleUrl.hostname !== "127.0.0.1"
+  || consoleUrl.pathname !== "/console" || consoleUrl.username || consoleUrl.password)) {
+  throw new Error("Console browser probe requires an isolated loopback Console URL");
+}
 const dir = await mkdtemp(path.join(tmpdir(), "synrex-oauth-browser-"));
 const stateDir = path.join(dir, "state"), ownerToken = "disposable-browser-owner";
-lockOAuthEnrollment(stateDir);
 const app = express();
-const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
+const server = consoleUrl ? undefined : await new Promise<ReturnType<typeof app.listen>>(resolve => {
   const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
 });
-const origin = `http://127.0.0.1:${(server.address() as {port:number}).port}`;
+const origin = consoleUrl?.origin ?? `http://127.0.0.1:${(server!.address() as {port:number}).port}`;
 const config = {stateDir, publicBaseUrl: origin, oauth: {ownerToken}} as ServerConfig;
-app.get("/old-recovery", (_req,res) => res.set("Referrer-Policy","no-referrer").type("html").send('<form method="post" action="/oauth/recovery"><input name="owner_token" type="password"><button>submit</button></form>'));
-registerOAuthRecovery(app, config);
-registerSynrexConsole(app, config);
-app.use("/mcp-app-assets", express.static(path.resolve("dist/ui")));
-const chrome = spawn("google-chrome", ["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-first-run","--remote-debugging-port=0",`--user-data-dir=${path.join(dir,"profile")}`,"about:blank"], {stdio:["ignore","ignore","pipe"]});
+if (server) {
+  lockOAuthEnrollment(stateDir);
+  app.get("/old-recovery", (_req,res) => res.set("Referrer-Policy","no-referrer").type("html").send('<form method="post" action="/oauth/recovery"><input name="owner_token" type="password"><button>submit</button></form>'));
+  registerOAuthRecovery(app, config);
+  registerSynrexConsole(app, config);
+  app.use("/mcp-app-assets", express.static(path.resolve("dist/ui")));
+}
+const chrome = spawn(process.env.SYNREX_QA_BROWSER ?? "google-chrome", ["--headless=new","--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--disable-background-networking","--no-first-run","--remote-debugging-port=0",`--user-data-dir=${path.join(dir,"profile")}`,"about:blank"], {stdio:["ignore","ignore","pipe"]});
 let socket: WebSocket | undefined;
 const pending = new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
 let seq=0;
@@ -53,27 +60,36 @@ try {
     await cdp("Page.navigate",{url});await waitFor("!!document.querySelector('form input[type=password]')");
     await evaluate(`document.querySelector('input[type=password]').value=${JSON.stringify(ownerToken)};document.querySelector('form').requestSubmit();`);
   };
-  await submit(origin+"/old-recovery");await waitFor("document.body.innerText.includes('Cross-origin submission denied')");
-  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,false);
-  await submit(origin+"/oauth/recovery");await waitFor("document.body.innerText.includes('连接窗口已开启')");
-  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,true);
-  lockOAuthEnrollment(stateDir);
-  await cdp("Page.navigate",{url:origin+"/console"});await waitFor("!!document.querySelector('input[type=password]')");
-  assert.equal(await evaluate(`fetch('/console/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:${JSON.stringify(ownerToken)}})}).then(r=>r.status)`),200);
-  await cdp("Page.reload");await waitFor("!!document.querySelector('.sidebar')");
-  await evaluate("Array.from(document.querySelectorAll('nav button')).find(b=>b.textContent.includes('连接授权')).click()");
-  await waitFor("document.body.innerText.includes('已锁定')");
-  const click=(label:string)=>evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
-  await click("开启临时窗口");await waitFor("document.body.innerText.includes('临时窗口已开启')");
-  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,true);
-  await click("立即锁定");await waitFor("document.body.innerText.includes('已锁定')");
-  assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,false);
-  await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await new Promise(r=>setTimeout(r,300));
-  assert.equal(await evaluate("document.documentElement.scrollWidth>window.innerWidth"),false);
-  console.log(JSON.stringify({passed:true,oldPolicyReproduced403:true,recoveryFormWorked:true,consoleOpened:true,consoleLocked:true,mobileNoOverflow:true}));
+  if (consoleUrl) {
+    await cdp("Page.navigate", { url: consoleUrl.href });
+    await waitFor("!!document.querySelector('.login-panel input[type=password]') && document.body.innerText.includes('进入控制台')");
+    console.log(JSON.stringify({passed:true,consoleLoginRendered:true}));
+  } else {
+    await submit(origin+"/old-recovery");await waitFor("document.body.innerText.includes('Cross-origin submission denied')");
+    assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,false);
+    await submit(origin+"/oauth/recovery");await waitFor("document.body.innerText.includes('连接窗口已开启')");
+    assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,true);
+    lockOAuthEnrollment(stateDir);
+    await cdp("Page.navigate",{url:origin+"/console"});await waitFor("!!document.querySelector('input[type=password]')");
+    assert.equal(await evaluate(`fetch('/console/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:${JSON.stringify(ownerToken)}})}).then(r=>r.status)`),200);
+    await cdp("Page.reload");await waitFor("!!document.querySelector('.sidebar')");
+    await evaluate("Array.from(document.querySelectorAll('nav button')).find(b=>b.textContent.includes('连接授权')).click()");
+    await waitFor("document.body.innerText.includes('已锁定')");
+    const click=(label:string)=>evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
+    await click("开启临时窗口");await waitFor("document.body.innerText.includes('临时窗口已开启')");
+    assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,true);
+    await click("立即锁定");await waitFor("document.body.innerText.includes('已锁定')");
+    assert.equal(getOAuthEnrollmentStatus(stateDir).acceptingNewConnections,false);
+    await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await new Promise(r=>setTimeout(r,300));
+    assert.equal(await evaluate("document.documentElement.scrollWidth>window.innerWidth"),false);
+    console.log(JSON.stringify({passed:true,oldPolicyReproduced403:true,recoveryFormWorked:true,consoleOpened:true,consoleLocked:true,mobileNoOverflow:true}));
+  }
 } finally {
-  socket?.close();chrome.kill("SIGTERM");server.closeAllConnections();
-  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  socket?.close();chrome.kill("SIGTERM");
+  if (server) {
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
   await new Promise(r=>setTimeout(r,200));await rm(dir,{recursive:true,force:true}).catch(()=>{});
 }

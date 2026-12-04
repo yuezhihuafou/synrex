@@ -22,8 +22,12 @@ test("Antigravity mock accepts pretty-printed multi-line CLI JSON after diagnost
     assert.equal(runtime.status, "ok");
     if (runtime.status !== "ok") return;
     const result = await runtime.value.run({ prompt: "test", workspaceRoot: workspace });
-    assert.equal(result.status, "ok");
-    if (result.status === "ok") assert.equal(result.value.finalResponse, "PRETTY_OK");
+    if (process.platform === "linux") {
+      assert.equal(result.status, "ok");
+      if (result.status === "ok") assert.equal(result.value.finalResponse, "PRETTY_OK");
+    } else {
+      assert.equal(result.status, "error", "Unsupported hosts must not run Antigravity without isolation");
+    }
     await runtime.value.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

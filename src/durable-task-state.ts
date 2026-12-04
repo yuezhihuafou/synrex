@@ -41,7 +41,20 @@ export async function commitDurableTaskState(
     const temporary = taskPath + ".tmp-" + process.pid + "-" + randomUUID();
     try {
       await writeFile(temporary, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
-      await rename(temporary, taskPath);
+      // Concurrent readers and antivirus can temporarily prevent replacement on Windows.
+      // Keep the existing writer lock and retry the rename of the same complete file.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await rename(temporary, taskPath);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (process.platform !== "win32" || !["EACCES", "EBUSY", "EPERM"].includes(code ?? "") || attempt >= 5) {
+            throw error;
+          }
+          await delay(20 * (attempt + 1));
+        }
+      }
     } finally {
       await unlink(temporary).catch(() => undefined);
     }

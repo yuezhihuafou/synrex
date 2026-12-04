@@ -96,9 +96,8 @@ export function prepareAntigravityExecution(options: {
     }
     // A local Docker socket would otherwise let a sandboxed subprocess
     // mutate host files by requesting privileged container operations.
-    if (existsSync("/run/docker.sock")) {
-      args.push("--ro-bind", "/dev/null", "/run/docker.sock");
-    }
+    const dockerSocket = dockerSocketMountTarget("/run/docker.sock");
+    if (dockerSocket) args.push("--ro-bind", "/dev/null", dockerSocket);
     for (const name of [".env", ".env.local", ".env.production", ".git-credentials"]) {
       const dest = join(workspace, name);
       if (existsSync(dest) && lstatSync(dest).isFile()) {
@@ -139,6 +138,13 @@ export function prepareAntigravityExecution(options: {
     rmSync(scratch, { recursive: true, force: true });
     throw error;
   }
+}
+
+export function dockerSocketMountTarget(path: string): string | undefined {
+  if (!existsSync(path)) return undefined;
+  // Bubblewrap rejects symlink bind destinations. Mask the actual endpoint
+  // so the canonical path and every alias to it are covered by the same bind.
+  return realpathSync(path);
 }
 
 function copyState(from: string, to: string): void {

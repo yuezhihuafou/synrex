@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { prepareAntigravityExecution } from "./local-agent-antigravity-sandbox.js";
+import { dockerSocketMountTarget, prepareAntigravityExecution } from "./local-agent-antigravity-sandbox.js";
+
+test("the Docker mount mask resolves a symlink to the real endpoint", { skip: process.platform !== "linux" }, () => {
+  const root = mkdtempSync(join(tmpdir(), "synrex-docker-alias-"));
+  try {
+    const endpoint = join(root, "endpoint");
+    const alias = join(root, "docker.sock");
+    assert.equal(dockerSocketMountTarget(alias), undefined);
+    symlinkSync("endpoint", alias);
+    assert.equal(dockerSocketMountTarget(alias), undefined);
+    writeFileSync(endpoint, "fixture");
+    assert.equal(dockerSocketMountTarget(alias), realpathSync(endpoint));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test("autonomous shell runs without approvals but cannot write host files, git metadata or databases", {
   skip: process.platform !== "linux" || !existsSync("/usr/bin/bwrap"),
@@ -45,6 +58,11 @@ test("autonomous shell runs without approvals but cannot write host files, git m
     try {
       assert.equal(plan.command, existsSync("/usr/local/libexec/synrex-bwrap")
         ? "/usr/local/libexec/synrex-bwrap" : "bwrap");
+      if (existsSync("/run/docker.sock")) {
+        const target = realpathSync("/run/docker.sock");
+        assert.ok(plan.args.some((arg, index) => arg === "--ro-bind"
+          && plan.args[index + 1] === "/dev/null" && plan.args[index + 2] === target));
+      }
       const ran = spawnSync(plan.command, plan.args, {
         env: plan.env, cwd: workspace, encoding: "utf8", timeout: 15_000,
       });

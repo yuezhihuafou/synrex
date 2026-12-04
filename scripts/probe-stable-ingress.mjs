@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultDevspaceConfig } from '../dist/config-schema.js';
 import { createIngressGate } from './ingress-gate.mjs';
@@ -46,7 +46,7 @@ async function stop(child) {
   if (child.exitCode === null) child.kill('SIGKILL');
 }
 
-const release = process.argv[2] ?? '.';
+const release = resolve(process.argv[2] ?? '.');
 const temp = await mkdtemp(join(tmpdir(), 'synrex-p0-http-'));
 const confDir = join(temp, 'conf');
 const stateDir = join(temp, 'state');

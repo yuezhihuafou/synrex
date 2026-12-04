@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveCliWorkspaceContext } from "./cli-workspace.js";
 import { authorizeAgentWorkspaceRoot } from "./managed-worktree-authorization.js";
 
 test("subagents accept only an active, registered managed worktree under an approved source", () => {
-  const temp = mkdtempSync(join(tmpdir(), "synrex-managed-agent-"));
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "synrex-managed-agent-")));
   try {
     const source = join(temp, "source");
     const worktreeRoot = join(temp, "worktrees");

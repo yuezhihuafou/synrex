@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Result } from "better-result";
@@ -16,7 +16,7 @@ import { decodeLocalAgentDaemonRequest } from "./local-agent-daemon-protocol.js"
 import { parseLocalAgentRunArgs, parseLocalAgentContinueArgs } from "./local-agent-targets.js";
 
 test("G4 context crosses daemon protocol into one Subagent and is reusable by ref", async () => {
-  const home = mkdtempSync(join(tmpdir(), "synrex-context-manager-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "synrex-context-manager-")));
   const workspaceRoot = join(home, "repo");
   const stateDir = join(home, "state");
   const scope = { workspaceId: "ws_context", workspaceRoot };

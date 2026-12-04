@@ -423,9 +423,8 @@ async function serve(): Promise<void> {
   // subprocesses and durable shell tasks must not inherit it and silently
   // redirect unrelated Synrex instances or test services to the owner port.
   delete process.env.SYNREX_CORE_LISTEN_PORT;
-  // Never delete historical worktrees merely because the Owner was restarted.
-  // The startup check is a read-only preview; explicit CLI action is required.
-  await runStartupWorktreeCleanup(config);
+  // Worktree inspection can scan Git and wait on the lifecycle lock. The
+  // explicit worktrees prune command owns both preview and removal.
   await runStartupMetadataCleanup(config);
   const { createServer } = await import("./server.js");
   const { app, close, localAgentProviders, localNode } = createServer(config);
@@ -459,38 +458,6 @@ async function serve(): Promise<void> {
   };
   process.once("SIGINT", handleShutdown);
   process.once("SIGTERM", handleShutdown);
-}
-
-async function runStartupWorktreeCleanup(config: ServerConfig): Promise<void> {
-  try {
-    const cleanup = await pruneCompletedWorktrees(config, new Date(), true);
-    if (cleanup.isErr()) {
-      logEvent(config.logging, "warn", "managed_worktree_cleanup_failed", {
-        error: cleanup.error.message,
-        operation: cleanup.error.operation,
-      });
-      return;
-    }
-
-    const result = cleanup.value;
-    if (result.wouldRemove.length > 0 || result.skipped.length > 0) {
-      logEvent(config.logging, "info", "managed_worktree_cleanup_preview", {
-        eligible: result.wouldRemove.length,
-        protected: result.skipped.length,
-      });
-    }
-    for (const failure of result.failed) {
-      logEvent(config.logging, "warn", "managed_worktree_cleanup_failed", {
-        workspaceId: failure.workspaceId,
-        error: failure.error.message,
-        operation: failure.error.operation,
-      });
-    }
-  } catch (error) {
-    logEvent(config.logging, "warn", "managed_worktree_cleanup_failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
 }
 
 async function runStartupMetadataCleanup(config: ServerConfig): Promise<void> {
