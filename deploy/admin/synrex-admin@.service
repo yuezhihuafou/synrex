@@ -1,0 +1,15 @@
+[Unit]
+Description=Synrex local administrator request
+CollectMode=inactive-or-failed
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/synrex-admin-broker/admin_broker.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -1,0 +1,13 @@
+[Unit]
+Description=Synrex opt-in local administrator socket
+
+[Socket]
+ListenStream=/run/synrex-admin/request.sock
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

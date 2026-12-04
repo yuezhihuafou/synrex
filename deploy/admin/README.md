@@ -1,5 +1,49 @@
 # Linux administration adapter (gateway candidate)
 
+## V1.1 optional socket transport and independent artifact
+
+The V1 sudo adapter remains supported on nodes already enrolled. For services
+running with NoNewPrivileges, a separately installed systemd socket can invoke
+the same fixed-policy helper without elevating the Core process. This is an
+explicit local administrator opt-in, not a means to bypass sandbox policy.
+The default socket is root-only until a local administrator enrolls one UID
+in a root-owned /etc/synrex/admin-client-uid and sets SocketUser in a root-owned
+socket drop-in. The broker independently verifies SO_PEERCRED, checks a bounded
+versioned request, delegates policy enforcement to the installed helper, and
+records mutations in the existing auth journal. No TCP listener or generic
+command interface exists. Any process of the enrolled UID can request the
+approved operations; do not enroll a shared or untrusted account.
+
+Build only the admin assets from a clean committed revision:
+
+    python3 deploy/admin/component-release.py build --output /path/to/staging
+    python3 deploy/admin/component-release.py verify /path/to/staging/RELEASE --revision EXPECTED_COMMIT
+
+The manifest is integrity metadata, not a signature or proof of authorization.
+Verify the expected revision and asset hashes against trusted source/QA
+evidence before copying to root-owned paths. Do not run installers from an
+AI-writable checkout with root permissions.
+
+For local administrator enrollment, install the verified broker, client and
+transport Python files together in /usr/local/libexec/synrex-admin-broker
+(root-owned directory and files), install the verified socket and template
+unit under /etc/systemd/system, and keep the verified V1 helper and root-owned
+policy at their existing paths. Set the enrolled UID and socket owner only
+after reviewing the local account and allowed policy. Validate units, start
+only the socket and test status using the unprivileged client. No Core restart
+is needed. To revoke, stop/disable the socket before removing its UID and
+units; wait for any already-dispatched request to finish. Restore the prior
+root-owned artifact if rolling back; never automatically replay a timed-out
+mutation. V1 can remain installed during socket transport QA.
+
+Run the client from its installed directory:
+
+    /usr/bin/python3 -I /usr/local/libexec/synrex-admin-broker/admin_client.py status
+
+Windows needs its own native, independently authorized and tested service.
+This artifact is Linux-only. The other components remain on their existing
+release paths until each has its own tested manifest and compatible contract.
+
 This is an opt-in candidate, not an automatically enabled privilege or a
 replacement for the Synrex shell. Existing MCP clients can run the installed
 adapter with exec_command on the selected node. Its local administrator
