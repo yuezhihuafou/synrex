@@ -1,8 +1,7 @@
 {
   "name": "synrex",
-  "version": "0.4.6",
-  "private": true,
-  "description": "Synrex: self-hosted, GPT-first coding and execution with durable tasks, compact context, multi-host workspaces, and architecture governance.",
+  "version": "0.5.0",
+  "description": "Synrex: self-hosted personal multi-host AI execution mesh and BYO-API command workbench over MCP.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yuezhihuafou/synrex.git"

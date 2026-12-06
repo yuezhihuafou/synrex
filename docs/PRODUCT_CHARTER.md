@@ -1,168 +1,107 @@
-# Synrex Product Charter V0.2
+# Synrex Product Charter V1.0
 
-Status: accepted product direction, 2026-10-20. This is the authoritative
-product-intent and scope document for future changes. It is **not** a claim that
-all described behavior has shipped. `docs/SYNREX_PRODUCT_ROADMAP.md` owns the
-implementation milestones and their verification status; actual source, pinned
-release manifests, and tests own claims about current behavior.
+Status: active product direction (updated 2026-12-06). This is the authoritative
+product-intent and scope document for Synrex 2.0. Actual source, pinned release
+manifests, and tests establish shipped behavior.
 
 ## Identity and mission
 
-**Mission:** Give conversational AI, with ChatGPT as the primary interaction
-host, engineering execution capabilities approaching those of a native coding
-agent without replacing the host's reasoning or losing control of the user's
-projects. Optimize real task completion, continuity, context efficiency, and
-enforceable project boundaries, not the number of exposed features.
+**Mission:** Connect any interactive AI reasoning surface to all of a user's
+real machines through a single self-hosted, governed execution mesh—with
+durable jobs, isolated Git worktrees, local CLI coding-agent orchestration,
+remote MCP mounts, and an independent Web Console + BYO-API Command Workbench.
 
-**Product category:** GPT-first, model-independent-core coding and execution
-harness. Coding is the product's primary use case. Generic execution primitives
-can also support simulations, builds, tests, data processing, and other
-authorized computational work.
+**Product category:** Self-hosted personal multi-host execution mesh and
+interactive AI engineering workbench (zero Kubernetes, zero vendor lock-in).
 
-**Primary host boundary:** Synrex is designed for **ordinary ChatGPT
-conversation mode**, with GPT as the visible reasoning/decision agent. Do not
-make ChatGPT Work, dots, a separately billed model/API agent, or a standalone
-chat frontend a requirement for its primary user experience. A ChatGPT MCP App
-widget may be an **optional component within the ordinary conversation**,
-not a substitute for that conversation. Host-specific follow-up bridges may
-only be treated as supported when verified in the actual ordinary-chat host.
-No reverse proxy or server event is assumed to have permission to inject
-messages into a conversation or resume GPT reasoning without host support.
+**Two-tier interaction model:**
+1. **Reasoning / Command Plane (replaceable):** Any MCP-capable AI client
+   (ChatGPT, Gemini, Claude, Open WebUI, LibreChat, Cursor, desktop/CLI apps)
+   **or** Synrex's built-in **BYO-API Command Workbench** inside the owner
+   Web Console (supporting OpenAI-compatible, Anthropic, Gemini, and local
+   Ollama/vLLM endpoints). Synrex never locks your workflows, machines, or state
+   to one web-chat vendor.
+2. **Execution Plane (owner-controlled):** Synrex owns workspace-scoped code
+   tools, durable `systemd` tasks, compact log retrieval, isolated Git
+   worktrees, local CLI agent delegation (Codex, Claude, Pi, OpenCode,
+   Antigravity, Grok, ACP), external MCP mounts (`mcp_mount`), architecture
+   conformance, and multi-host sticky routing.
 
-**Boundary:** Research Harness is a separate application/project. It may call
-generic Synrex tools; hypotheses, literature reviews, experiment protocols,
-robotics-specific workflows, research data semantics, and paper generation
-belong outside this product's core and release roadmap. A memory backend such
-as Memhub is an optional adapter, not a second authority or mandatory runtime.
+**Boundary:** Domain-specific research pipelines, robotics controllers, and
+external memory servers remain separate projects or optional adapters. They may
+call generic Synrex tools or mount as local MCP servers without turning Synrex
+Core into a domain monolith.
 
-**Naming:** `Synrex` is the public-facing brand, with the descriptor
-*Governed execution for AI*. Brand use does not imply trademark or domain
-clearance. Historical `Rev` and `DevSpace Verge` identities remain in
-release/provenance records; `devspace` remains an operational compatibility
-namespace for existing clients. An authorized branding update may change
-public-facing copy, package metadata, and introduce `synrex` CLI aliases.
-Migrating OAuth issuers, active MCP URLs, state, existing secrets, and runtime
-identities is a **separate**, tested, reversible operation.
+**Naming:** `Synrex` is the public brand. `devspace` remains a compatible legacy
+CLI/config namespace so existing installations and scripts keep working without
+breaking state or OAuth identities.
 
 ## Product principles
 
-1. **Model-led.** The external conversational host owns primary reasoning,
-   planning, and decisions. Synrex exposes inspectable tools, durable work state,
-   and verification evidence; it must not silently replace GPT with a second
-   paid/API/CLI agent or claim to wake a model after its turn ends.
-2. **Outcome-first.** Optimize verified end-to-end task success, correct
-   artifacts, recovery, and low human intervention. Tool count and feature
-   count are not outcome measures. Report failures and indeterminate states.
-3. **Efficient by design.** Make project instructions, tool schemas, output,
-   polling, retrieval, and transport economical by default, without losing
-   actionable diagnostics or essential project constraints. Full evidence must
-   remain retrievable by stable reference when previews are compact.
-4. **Reliable continuity.** Give substantial work explicit identities,
-   resumable checkpoints, durable processes, logs, receipts, and recovery
-   rules. Never blindly replay an operation that may have had side effects.
-5. **Governed autonomy.** Allow ordinary work within approved scope without
-   repetitive approval prompts. Protect project identity, architecture
-   boundaries, privileged mutations, credentials, deployment, and physical
-   equipment with proportionate, enforceable controls and explicit authority.
-6. **Minimal and composable.** Favor a small execution core and existing
-   libraries/adapters over duplicated frameworks, storage, agent loops, and
-   domain-specific orchestration. Add complexity only for demonstrated gain.
-7. **Owner-controlled and portable.** Keep the user's data, credentials,
-   filesystem, and execution authority under their control. Optimize for GPT
-   where useful, while keeping the execution domain and protocol contracts
-   usable by other compliant AI hosts.
+1. **Human-in-the-loop supervisory engineering.** Optimize for interactive
+   planning, parallel multi-machine delegation, and independent evidence review
+   rather than blind ticket-factory automation.
+2. **Outcome-first & evidence-backed.** Optimize verified end-to-end task
+   completion, clean diffs, and honest failure reporting. Never conflate a
+   returned tool call or nonzero exit with task completion.
+3. **Client-agnostic & vendor-proof.** Keep all state, workspaces, durable
+   processes, and credentials on owner-controlled machines so switching models
+   or AI frontends never breaks your execution mesh.
+4. **Efficient by design.** Deduplicate project instructions, bound model-facing
+   previews, and retain complete local logs under stable `runId` handles for
+   on-demand inspection.
+5. **Reliable continuity & fail-closed semantics.** Pin workspaces and tasks to
+   their owning execution node. Never silently migrate or replay uncertain
+   non-idempotent side effects when a peer disconnects or drains.
+6. **Governed autonomy.** Allow ordinary work inside approved roots and
+   isolated worktrees without approval spam; protect architecture boundaries,
+   privileged host mutations, OAuth authority, and physical equipment with
+   explicit, independently enforceable controls.
+7. **Minimal and composable.** Reuse existing protocols (MCP, OAuth 2.1, Git
+   worktrees, `systemd`, SQLite, local coding CLIs) instead of inventing
+   proprietary lock-in layers.
 
 **Decision precedence:** safety and explicit authority > correctness and
 protected architecture > verified task completion > context/latency efficiency
-> feature breadth. This is a tie-breaker, not permission to ignore user intent.
+> feature breadth.
 
-## Governance tiers (policy intent, not a claim of sandbox enforcement)
+## Governance tiers (policy intent, not kernel sandboxing)
 
 | Tier | Example | Expected behavior |
 | --- | --- | --- |
-| L0 inspect | Read files, search, check state or diagnostics | Autonomously within approved scope |
-| L1 ordinary work | Edit normal code, create worktree, build, test | Autonomously in the selected workspace; verify outcome |
-| L2 protected change | Rewrite architecture contracts, privileged configuration, critical APIs, release authority, cross-node permissions | Require applicable explicit authority, impact review, and tests; record decision |
-| L3 high risk | Irreversible deletion, sensitive credential access, dangerous hardware/robot motion, unauthorized scope crossing | Refuse or stop absent independently enforceable authorization and safety conditions |
+| L0 inspect | Read files, search, inspect logs, status, or diagnostics | Autonomously within approved scope |
+| L1 ordinary work | Edit code, isolate worktree, build, test, delegate local CLI worker | Autonomously in the selected workspace; verify outcome |
+| L2 protected change | Rewrite architecture contracts, privileged config, release promotion, OAuth/cross-node permissions | Require explicit operator intent, impact review, and tests |
+| L3 high risk | Irreversible deletion, credential access, root host mutation, physical/hardware actuation | Fail closed absent independently enforceable authorization outside the model |
 
-Tier checks should be enforced where the real operation occurs. Current shell
-tools run with the local user's authority and are **not** a sandbox. An
-`AGENTS.md` instruction or model self-check alone cannot guarantee L2/L3
-enforcement. Unknown outcomes and unmet safety prerequisites fail closed.
+Shell tools (`exec_command`, `bash`) and mounted external MCP servers run with
+the local OS user's permissions and are **not** a kernel sandbox. See
+`docs/SECURITY_MODEL.md` for the full threat model and hardening checklist.
 
 ## Explicit non-goals
 
-- Build or silently substitute a competing general-purpose reasoning agent.
-- Guarantee ChatGPT model continuation after the host conversation stops;
-  only independent execution processes can continue unattended.
-- Turn the core into Research Harness, a robotics controller, a paper-writing
-  framework, or an all-purpose autonomous research agent.
-- Reimplement Memhub, Normify, a general cluster orchestrator, or a second
-  source of truth when a bounded adapter or existing component suffices.
-- Build a multi-tenant public SaaS, a general-purpose Kubernetes replacement,
-  or a default browser-accessible shell as a side effect of expanding coding.
-- Allow learned memories, generated instructions, or the agent itself to
-  silently override protected architecture, permissions, or user decisions.
-- Claim speed or capability superiority without comparable, valid task runs.
+- Build a multi-tenant public SaaS or vendor-hosted control plane.
+- Require Kubernetes, Terraform, or cloud VMs to run a personal multi-host mesh.
+- Compete as a monolithic ticket-factory bot farm that hides failures behind
+  opaque autonomous loops.
+- Allow untrusted tool descriptions, learned notes, or model prompts to bypass
+  owner-configured roots, OAuth gates, or root-owned host policies.
+- Claim benchmark or security guarantees without reproducible evidence.
 
 ## Architecture decision rules
 
-For meaningful changes, apply these tests in order. Ordinary bug fixes should
-not incur full design-review overhead.
-
-1. **Product value:** State which real coding/execution outcome improves and
-   how it will be verified. If no concrete user/task value exists, do not add
-   it to the core.
-2. **Correct layer:** Put generic tools in Synrex; subject-matter protocols in
-   the calling project (e.g., Research Harness). Keep model/host/provider and
-   transport specifics in adapters, not the core domain model.
-3. **Authority and facts:** Code/actual runtime/tests establish behavior;
-   versioned approved architecture establishes intended boundaries; run logs
-   establish task outcome; cited memory provides useful historical evidence.
-   No summary overrides a stronger source.
-4. **Execution locality:** Workspace, Git, ROS2, processes, and durable tasks
-   belong to the execution peer. The coordinator handles ingress, discovery,
-   routing, and necessary indices; it never invents process ownership.
-5. **Failure semantics:** Stable handles, causal receipts, observability,
-   idempotent recovery when provable, and explicit indeterminate outcomes for
-   uncertain non-idempotent writes. Never equate a completed MCP call with a
-   completed engineering objective.
-6. **Bounded contexts:** Load instructions/skills/knowledge when relevant;
-   deduplicate unchanged content; return compact results with retrievable
-   evidence. Never discard required warnings or failure evidence to save bytes.
-7. **Protected changes:** Classify risk before altering architecture, secrets,
-   deployment, permissions, or hardware interfaces. User-approved architecture
-   evolution is allowed, but contracts, tests, and decisions must stay aligned.
-8. **Releases and compatibility:** Development sources and pinned production
-   releases are separate. Require reproducible build identity, relevant tests,
-   compatibility checks, backup, and rollback for an authorized promotion.
-   Never change the live OAuth/MCP identity merely to change a brand.
-9. **Evidence-based reuse:** Prefer an existing dependency/interface to a new
-   subsystem. Record added operational cost and accept only if task outcomes
-   justify the new responsibility.
-
-Use a short Architecture Decision Record (ADR) for cross-cutting protected
-changes: problem, options, decision, authority, affected contracts, evidence,
-reversibility. No new ADR is needed for each ordinary code edit.
-
-## Success measures and next acceptance gates
-
-Primary: verified end-to-end task success and human interventions. Supporting:
-wall time, context bytes/tokens, tool calls/polls, p50/p95 latency, task
-recovery correctness, unsafe replay incidents, governance violations and false
-positive blocks. Compare GPT + baseline DevSpace, GPT + Synrex, and native coding
-agent benchmarks where task/model/environment comparability is explicit.
-
-Current priority is **proving the existing coding loop**, not adding features:
-
-1. Reconcile dirty source and pinned deployed release provenance.
-2. Verify real GPT host tool-schema compatibility and substantial
-   inspect-edit-test-fix-review flows.
-3. Test new-chat continuation, link loss, durable-task lifecycle,
-   and non-idempotent retry safety under fault injection.
-4. Measure context/polling overhead and architecture governance benefits.
-5. Improve knowledge/memory only when real task comparisons show value.
-
-Follow `docs/SYNREX_PRODUCT_ROADMAP.md` for specific implementation milestones
-and the latest deployment evidence. This charter governs direction and scope;
-it must not be mistaken for a delivery completion report.
+1. **Product value:** Every core addition must improve real multi-host execution,
+   supervisory workflows, reliability, or operator observability.
+2. **Correct layer:** Keep persistence (`src/db`), compact runtime
+   (`src/compact-runtime`), workspace boundaries (`src/workspaces.ts`), and
+   governance (`src/architecture*.ts`) decoupled from `src/server.ts`.
+3. **Authority and facts:** Code, runtime state, tests, and persisted logs
+   establish truth; summaries and memory never override stronger evidence.
+4. **Execution locality:** Workspaces, Git worktrees, durable tasks, local CLIs,
+   and external MCP mounts execute on the owning peer. The coordinator handles
+   ingress, discovery, routing, and indices.
+5. **Failure semantics:** Return stable handles, causal receipts, and explicit
+   indeterminate states rather than blind retries on uncertain writes.
+6. **Releases and compatibility:** Development checkouts and immutable pinned
+   production releases stay separate, with reproducible builds, backups, and
+   tested rollback.

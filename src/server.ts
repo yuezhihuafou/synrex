@@ -137,7 +137,7 @@ function mcpServerInfo() {
     title: "Synrex",
     version: DEVSPACE_VERSION,
     description:
-      "Synrex is a self-hosted, GPT-first coding and execution harness. Chat may use it normally. Codex and ChatGPT Work use official native tools locally and Synrex for authorized remote hosts when needed.",
+      "Synrex is a self-hosted, multi-host AI execution mesh and agent control plane over MCP. Chat and MCP clients may use it normally. Codex and ChatGPT Work use official native tools locally and Synrex for authorized remote hosts when needed.",
   };
 }
 

@@ -40,7 +40,7 @@ test("MCP initialization identifies Synrex and preserves the coding tool surface
   const server = context.client.getServerVersion();
   assert.equal(server?.name, "synrex");
   assert.equal(server?.title, "Synrex");
-  assert.match(server?.description ?? "", /self-hosted, GPT-first coding and execution harness/);
+  assert.match(server?.description ?? "", /self-hosted, multi-host AI execution mesh and agent control plane/);
   const tools = await context.client.listTools();
   assert.ok(tools.tools.some((tool) => tool.name === "open_workspace"));
   assert.match(server?.description ?? "", /official native tools locally and Synrex for authorized remote hosts/);
