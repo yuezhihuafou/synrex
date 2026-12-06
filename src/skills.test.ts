@@ -30,6 +30,13 @@ try {
   await mkdir(join(globalAgentsSkills, "dbs"), { recursive: true });
   await mkdir(join(globalAgentsSkills, "dbs-diagnosis"), { recursive: true });
   await mkdir(join(projectAgentsSkills, "agent-project-skill"), { recursive: true });
+  // A checked-in project policy must not silently lose to a stale user copy.
+  for (const dir of [globalAgentsSkills, projectAgentsSkills]) {
+    const policy = join(dir, "repository-publish");
+    await mkdir(policy, { recursive: true });
+    await writeFile(join(policy, "SKILL.md"),
+      `---\nname: repository-publish\ndescription: ${dir === projectAgentsSkills ? "Project" : "Global"} publishing policy.\n---\n# Publishing policy\n`);
+  }
   await mkdir(join(globalClaudeSkills, "claude-global-skill"), { recursive: true });
   await mkdir(join(projectClaudeSkills, "claude-project-skill"), { recursive: true });
   await mkdir(join(projectRoot, ".pi", "skills", "project-skill"), { recursive: true });
@@ -187,6 +194,12 @@ try {
   assert.equal(loaded.skills.some((skill) => skill.name === "agent-global-skill"), true);
   assert.equal(loaded.skills.some((skill) => skill.name === "dbs" || skill.name.startsWith("dbs-")), false);
   assert.equal(loaded.skills.some((skill) => skill.name === "agent-project-skill"), true);
+  const publishSkill = loaded.skills.find((skill) => skill.name === "repository-publish");
+  assert.equal(publishSkill?.filePath, join(projectAgentsSkills, "repository-publish", "SKILL.md"));
+  assert.ok(loaded.diagnostics.some((diagnostic) =>
+    diagnostic.collision?.name === "repository-publish" &&
+    diagnostic.collision.winnerPath === publishSkill?.filePath));
+  assert.equal(resolveSkillReadPath(loaded.skills, publishSkill!.filePath)?.skill, publishSkill);
   assert.equal(loaded.skills.some((skill) => skill.name === "claude-global-skill"), true);
   assert.equal(loaded.skills.some((skill) => skill.name === "claude-project-skill"), true);
   assert.equal(loaded.skills.some((skill) => skill.name === "project-skill"), false);

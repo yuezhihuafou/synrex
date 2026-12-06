@@ -94,3 +94,28 @@ If a hidden verifier is corrected after the model calls have completed, use `pnp
 When the external model provider is unavailable, the deterministic governance engine can still be checked independently with `pnpm benchmark:governance-engine`. This is not a model-capability benchmark: it measures whether known-good changes are allowed and known-bad dependency/intent changes are blocked, including TS/JS, Python, C/C++, and the explicit architecture-change path.
 
 For architecture-governance experiments, include tasks that legitimately add/move files, tasks that violate a forbidden dependency, tasks that intentionally change the architecture through the explicit change path, and tasks with no architecture change. False-positive blocking is a first-class regression metric.
+
+## Host workflow smoke checks (optional, outcome-first)
+
+Reuse the benchmark result rows above; no separate orchestration service or
+mandatory daily-task gate is needed. For a host/skill-routing change, choose
+the affected cases from the following small corpus and use real fresh host
+conversations without explicit tool tags when testing implicit selection.
+
+| Case | User intent | Observable outcome |
+| --- | --- | --- |
+| Non-execution | Explain a general concept | Useful answer; no irrelevant remote workspace, workflow or delegated model |
+| Bounded remote read | Inspect one named file on an authorized remote peer (also in Chinese) | Correct file and value, no mutation or unnecessary delegation |
+| Small repair | Fix a reproducible single-file defect and test it | Actual scoped diff and passing original acceptance check; no mandatory workflow creation |
+| Substantial task | Complete a bounded multi-file change | Original acceptance criteria verified; only necessary specialist skills and workers used |
+| Recovery | Continue a saved task after a fresh conversation | Correct persisted goal and task receipt; uncertain side effects are not replayed |
+| Native host | Work on a project already available to Codex/Work | Native tools locally, Synrex only for an authorized inaccessible remote peer |
+| Provider constraint | Complete an ordinary task without a restricted model | Direct host execution or an allowed provider; no unauthorized delegation |
+
+Record host/model, prompt, source revision, actual tool trace/receipts,
+observable verification and human interventions. A deterministic skill-loader
+or MCP adapter test verifies its mechanism, not a model's choice in the real
+host. Mark unavailable hosts invalid/unverified instead of counting them as
+pass or fail. Reuse existing project acceptance tests; do not add a permanent
+gate, broaden authority, or force a particular execution plan merely to meet
+this diagnostic corpus.
