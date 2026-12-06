@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0b1117">
-    <meta name="description" content="Synrex connects ordinary ChatGPT conversations to self-hosted coding and engineering execution. Durable tasks, verifiable results, and optional multi-host workspaces.">
+    <meta name="description" content="Synrex is a self-hosted AI execution and agent control plane over MCP. Run durable tasks, isolated Git worktrees, remote MCP mounts, and local CLI agents across all your machines.">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Synrex">
-    <meta property="og:title" content="Synrex — Governed execution for AI">
-    <meta property="og:description" content="Keep AI reasoning in ChatGPT. Run, inspect, and recover real engineering work on machines you control.">
+    <meta property="og:title" content="Synrex — Self-Hosted Execution & Agent Control Plane for AI">
+    <meta property="og:description" content="Decouple reasoning from execution. Supervise code, durable jobs, local CLI agents, and remote MCP tools across all your machines from any MCP-capable AI client.">
     <meta property="og:url" content="https://yuezhihuafou.github.io/synrex/">
     <meta name="twitter:card" content="summary">
     <link rel="canonical" href="https://yuezhihuafou.github.io/synrex/">
@@ -42,16 +42,16 @@
       <main id="content">
         <section class="hero container" aria-labelledby="hero-title">
           <div class="hero-copy">
-            <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span><span data-i18n="heroEyebrow">OPEN SOURCE / SELF-HOSTED / GPT-FIRST</span></div>
+            <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span><span data-i18n="heroEyebrow">OPEN SOURCE / SELF-HOSTED / MULTI-HOST MCP</span></div>
             <h1 id="hero-title"><span data-i18n="heroLineOne">AI thinks.</span><br><span class="hero-emphasis" data-i18n="heroLineTwo">Your machines build.</span></h1>
-            <p class="hero-description" data-i18n="heroDescription">Turn an ordinary ChatGPT conversation into a real engineering workflow. Synrex connects the model to your repositories and execution environments—with durable tasks, verifiable results, and work you can resume.</p>
+            <p class="hero-description" data-i18n="heroDescription">Decouple reasoning from execution. Connect ChatGPT, Gemini, Claude, or any MCP client to your entire machine fleet—with durable tasks, isolated Git worktrees, local CLI agent delegation, remote MCP mounts, and an independent Web Console.</p>
             <div class="hero-actions">
               <a class="button button-primary" href="https://github.com/yuezhihuafou/synrex/releases/latest" target="_blank" rel="noopener noreferrer"><span data-i18n="ctaRelease">Get the latest release</span><span aria-hidden="true">↗</span></a>
               <a class="button button-outline" href="#start"><span data-i18n="ctaQuickstart">View quickstart</span><span aria-hidden="true">→</span></a>
             </div>
             <div class="hero-footnote">
               <span class="micro-mark" aria-hidden="true"></span>
-              <span data-i18n="heroNote">No hosted account. No replacement AI agent. Your projects stay on your machines.</span>
+              <span data-i18n="heroNote">No hosted cloud. No vendor lock-in. Your machines, workflows, and credentials stay yours.</span>
             </div>
           </div>
 
@@ -127,15 +127,15 @@
             <div class="architecture-copy">
               <div class="section-label"><span>02 /</span><span data-i18n="architectureEyebrow">HOW IT WORKS</span></div>
               <h2 id="architecture-heading"><span data-i18n="architectureLineOne">Keep the intelligence.</span><br><span data-i18n="architectureLineTwo">Own the execution.</span></h2>
-              <p data-i18n="architectureDescription">ChatGPT remains the visible reasoning and decision-making host. Synrex provides authenticated tools, workflow state, and controlled access to your execution peers. It does not start a second hidden AI agent or promise to wake ChatGPT after a conversation ends.</p>
-              <a class="inline-link" href="https://github.com/yuezhihuafou/synrex/blob/main/docs/PRODUCT_CHARTER.md" target="_blank" rel="noopener noreferrer"><span data-i18n="architectureLink">Read the product charter</span><span aria-hidden="true">↗</span></a>
+              <p data-i18n="architectureDescription">Any MCP-capable AI frontend—ChatGPT, Gemini, Claude, desktop apps, or API clients—acts as your reasoning and supervisory plane. Synrex owns authenticated tools, durable workflow state, isolated worktrees, local worker delegation, and multi-host routing without locking your engineering infrastructure to one vendor.</p>
+              <a class="inline-link" href="https://github.com/yuezhihuafou/synrex/blob/main/docs/SECURITY_MODEL.md" target="_blank" rel="noopener noreferrer"><span data-i18n="architectureLink">Read the security & trust model</span><span aria-hidden="true">↗</span></a>
             </div>
-            <div class="architecture-diagram" aria-label="ChatGPT connects over MCP to Synrex, which executes work on owner-controlled machines">
-              <div class="diagram-card"><span class="diagram-overline">REASON</span><strong>ChatGPT</strong><small data-i18n="architectureReason">Decides and reviews</small></div>
+            <div class="architecture-diagram" aria-label="Any MCP client connects to Synrex, which executes work on owner-controlled machines">
+              <div class="diagram-card"><span class="diagram-overline">REASON</span><strong>Any MCP Client</strong><small data-i18n="architectureReason">Plans, delegates & reviews</small></div>
               <div class="diagram-connector" aria-hidden="true"><span>MCP</span></div>
-              <div class="diagram-card diagram-card-active"><span class="diagram-overline">EXECUTE</span><strong>Synrex</strong><small data-i18n="architectureExecute">Tools · tasks · evidence</small></div>
+              <div class="diagram-card diagram-card-active"><span class="diagram-overline">EXECUTE</span><strong>Synrex</strong><small data-i18n="architectureExecute">Mesh · tasks · agents · console</small></div>
               <div class="diagram-connector" aria-hidden="true"><span>LOCAL</span></div>
-              <div class="diagram-card"><span class="diagram-overline">CONTROL</span><strong data-i18n="architectureMachines">Your machines</strong><small data-i18n="architecturePeers">Repositories · optional peers</small></div>
+              <div class="diagram-card"><span class="diagram-overline">CONTROL</span><strong data-i18n="architectureMachines">Your machines</strong><small data-i18n="architecturePeers">Linux · GPU · Windows · MCP mounts</small></div>
             </div>
           </div>
         </section>
