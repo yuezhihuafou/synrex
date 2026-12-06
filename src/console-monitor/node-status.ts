@@ -9,7 +9,7 @@ export function displayedNodeHealth(
     const value = Date.parse(timestamp ?? "");
     return Number.isFinite(value) && value <= now + 2000 && now - value <= ttl;
   };
-  // The Console runs on swy1: only a fresh local sample establishes that the
+  // The Console runs alongside the local coordinator: only a fresh local sample establishes that the
   // host is reachable. Its DB registration time is NOT a heartbeat.
   if (!fresh(sampledAt, 20_000)) return "unconfirmed";
   if (node.kind === "local") return "online";

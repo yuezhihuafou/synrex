@@ -703,7 +703,7 @@ if(historyStart)params.set("start",new Date(historyStart).toISOString());
         {trace.map((e,i)=><tr key={`${e.ts}-${i}`}><td>{time(e.ts)}</td><td>{e.event}</td><td>{e.stage??e.tool??"—"}</td>
           <td>{e.durationMs===undefined?"未知":`${e.durationMs} ms`}</td><td>{e.outcome??e.status??"—"}</td></tr>)}
       </tbody></table></div>:<Blank>当前窗口没有关联事件，不能据此认定请求未发生。</Blank>}
-      {detail?.remoteState==="unavailable"&&<p className="footnote">gateway 历史查询不可用；已显示本地可用记录。</p>}
+      {detail?.remoteState==="unavailable"&&<p className="footnote">远端节点历史查询不可用；已显示本地可用记录。</p>}
     </Panel>
     <Panel title="7 天历史检索" hint="SQLite 索引查询 · 500 条分页上限 · 默认近期">
       <div className="list-row"><input className="filter" placeholder="事件名，例如 mcp_failed" value={filter} onChange={e=>setFilter(e.target.value)}/>
@@ -711,11 +711,11 @@ if(historyStart)params.set("start",new Date(historyStart).toISOString());
         <label>结束 <input type="datetime-local" value={historyEnd} onChange={e=>setHistoryEnd(e.target.value)}/></label>
         <button onClick={()=>void loadHistory()}>检索</button></div>
       {historyStats&&<p className="footnote">本机索引：{historyStats.events} 事件，{historyStats.spans} 原生 Span，
-        {historyStats.metrics} 分钟级指标；gateway 历史查询：{historyPeer==="available"?"可用":"不可用"}。
+        {historyStats.metrics} 分钟级指标；远端节点历史查询：{historyPeer==="available"?"可用":"不可用"}。
         当前保留范围：{time(historyStats.first)} 至 {time(historyStats.last)}。</p>}
       <div className="table-scroll"><table><thead><tr><th>时间</th><th>事件</th><th>节点</th><th>对话标题</th><th>请求 ID</th></tr></thead>
         <tbody>{history.slice(0,100).map((e,i)=><tr key={i}><td>{time(e.ts)}</td><td>{e.event}</td>
-          <td>{e.nodeId??"swy1"}</td><td>{e.conversationTitle??"未知"}</td><td>{e.requestId??e.nodeRequestId??"—"}</td></tr>)}</tbody></table></div>
+          <td>{e.nodeId??(d.nodes.find(n=>n.kind==="local")?.alias||d.nodes.find(n=>n.kind==="local")?.id||"local")}</td><td>{e.conversationTitle??"未知"}</td><td>{e.requestId??e.nodeRequestId??"—"}</td></tr>)}</tbody></table></div>
       {!history.length&&<Blank>点击“检索”可查询历史事件；未执行检索不代表没有日志。</Blank>}
     </Panel>
     <Panel title="浏览器消息流元数据" hint="手动导入扩展 JSON，不上传提示词和消息内容">
@@ -752,13 +752,36 @@ const file=e.currentTarget.files?.[0];if(file)void loadBrowserMetadata(file);
     </Panel></div>;
 }
 function Resources({d}:{d:Snapshot}) {
-  const [host,setHost]=useState("swy1");
+  const localNode=d.nodes.find(n=>n.kind==="local");
+  const localHostKey=localNode?.alias||localNode?.id||"local";
+  const hostOptions=useMemo(()=>{
+    const items:Array<{key:string;label:string;isLocal:boolean}>=[];
+    const seen=new Set<string>();
+    const add=(key:string,label:string,isLocal:boolean)=>{
+      if(!key||seen.has(key))return;
+      seen.add(key);items.push({key,label,isLocal});
+    };
+    add(localHostKey,`${localHostKey}（本机协调器）`,true);
+    for(const node of d.nodes){
+      if(node.kind==="local")continue;
+      const key=node.alias||node.id;
+      add(key,`${key}（远端节点 · 近一分钟元数据）`,false);
+    }
+    for(const e of d.diagnostics.events){
+      if(e.nodeId&&!seen.has(e.nodeId))add(e.nodeId,`${e.nodeId}（远端节点）`,false);
+    }
+    return items;
+  },[d.nodes,d.diagnostics.events,localHostKey]);
+  const [selectedHost,setSelectedHost]=useState(localHostKey);
+  const host=hostOptions.some(o=>o.key===selectedHost)?selectedHost:localHostKey;
+  const isLocalHost=host===localHostKey;
+  const matchesHost=(nodeId?:string)=>nodeId===undefined?isLocalHost:(nodeId===host||(isLocalHost&&localNode!==undefined&&nodeId===localNode.id));
   const runtime=d.observability.runtime;
-  const latestNodeNetwork=d.diagnostics.events.find(e=>e.event==="network_sampled"&&(e.nodeId??"swy1")===host);
-  const networkStatus=latestNodeNetwork??(host==="swy1"?d.observability.network:{});
+  const latestNodeNetwork=d.diagnostics.events.find(e=>e.event==="network_sampled"&&matchesHost(e.nodeId));
+  const networkStatus=latestNodeNetwork??(isLocalHost?d.observability.network:{});
   const mib=(bytes?:number)=>bytes===undefined?"未知":(bytes/1048576).toFixed(1)+" MiB";
   const runtimeSamples=d.diagnostics.events.filter(e=>e.event==="runtime_sampled"&&typeof e.rssBytes==="number"&&
-    (e.nodeId??"swy1")===host);
+    matchesHost(e.nodeId));
   const latestBoot=runtimeSamples[0]?.bootId;
   const samples=runtimeSamples.filter(e=>!latestBoot||e.bootId===latestBoot)
     .slice().reverse().slice(-50);
@@ -780,7 +803,7 @@ const tunnelFailures=d.diagnostics.events.filter(e=>e.event==="tunnel_auth_faile
   return <div className="stack">
     <div className="notice"><strong>采集范围：可控主机与进程</strong><p>
 Collector：{d.observability.collector==="bounded_tail"?"本地归档可读取（仅尾部窗口）":"尚无本地归档数据"}。
-      gateway 元数据：{d.observability.peerSync.gateway==="current"?"最近同步":d.observability.peerSync.gateway==="stale"?"已过期":"尚无同步"}。
+      远端节点元数据：{d.observability.peerSync.gateway==="current"?"最近同步":d.observability.peerSync.gateway==="stale"?"已过期":"尚无同步"}。
       网络计数器不能替代单次 MCP 请求 RTT；缺失数据显示“未知”。</p></div>
     <Panel title="实际观测的 MCP 流量速率" hint="最近 60 秒 HTTP 请求/响应正文的字节数 ÷ 60 秒，不是模型 Token/s，也不是物理网卡带宽">
       <div className="metrics">
@@ -789,16 +812,16 @@ Collector：{d.observability.collector==="bounded_tail"?"本地归档可读取�
         <Metric symbol="⌁" label="有字节记录的响应" value={traffic?.measuredResponses??"未知"} info="最近 60 秒样本数"/>
         <Metric symbol="◷" label="流量观测时间" value={time(traffic?.lastObservedAt??undefined)} info="源已停止上报时速率显示未知"/>
       </div>
-      <p className="footnote">该速率为服务端实际记录到的 MCP HTTP 有效载荷平均吞吐，不包含 TCP/TLS 开销。不能推导 GPT 每秒生成 Token 或 GPU 生成速度。空闲期间的 0 B/s 仅表示观测窗口内无对应字节；来源过期时不填零。</p>
+      <p className="footnote">该速率为服务端实际记录到的 MCP HTTP 有效载荷平均吞吐，不包含 TCP/TLS 开销。不能推导模型每秒生成 Token 或 GPU 生成速度。空闲期间的 0 B/s 仅表示观测窗口内无对应字节；来源过期时不填零。</p>
     </Panel>
-    <label>节点 <select className="filter" value={host} onChange={e=>setHost(e.target.value)}>
-      <option value="swy1">swy1</option><option value="gateway">gateway（近一分钟元数据）</option>
+    <label>节点 <select className="filter" value={host} onChange={e=>setSelectedHost(e.target.value)}>
+      {hostOptions.map(option=><option key={option.key} value={option.key}>{option.label}</option>)}
     </select></label>
     <div className="metrics">
-      <Metric symbol="▥" label="Synrex RSS" value={host==="swy1"?mib(runtime.rssBytes):"未知"} info={host==="swy1"?time(runtime.at):"gateway 未部署新版进程埋点"}/>
-      <Metric symbol="▦" label="JS Heap" value={host==="swy1"?mib(runtime.heapUsedBytes):"未知"} info={host}/>
-      <Metric symbol="◷" label="事件循环采样延迟" value={host==="swy1"&&runtime.eventLoopLagMs!==undefined?runtime.eventLoopLagMs+" ms":"未知"} info="10 秒采样偏移"/>
-      <Metric symbol="⌁" label="正在执行工具" value={host==="swy1"?runtime.activeToolCount??"未知":"未知"} info="采样时刻的活动数量"/>
+      <Metric symbol="▥" label="Synrex RSS" value={isLocalHost?mib(runtime.rssBytes):"未知"} info={isLocalHost?time(runtime.at):"远端节点未同步进程埋点"}/>
+      <Metric symbol="▦" label="JS Heap" value={isLocalHost?mib(runtime.heapUsedBytes):"未知"} info={host}/>
+      <Metric symbol="◷" label="事件循环采样延迟" value={isLocalHost&&runtime.eventLoopLagMs!==undefined?runtime.eventLoopLagMs+" ms":"未知"} info="10 秒采样偏移"/>
+      <Metric symbol="⌁" label="正在执行工具" value={isLocalHost?runtime.activeToolCount??"未知":"未知"} info="采样时刻的活动数量"/>
     </div>
     <Panel title="进程内存曲线" hint="真实采集记录 · 同一服务实例 · 采样缺失处不插值">
       {samples.length>=2?<svg role="img" aria-label="Synrex 内存采样历史曲线"
@@ -809,9 +832,9 @@ Collector：{d.observability.collector==="bounded_tail"?"本地归档可读取�
     <div className="metrics">
       <Metric symbol="◷" label="TCP RTT p95" value={networkStatus.tcpRttP95Ms===undefined?"未知":networkStatus.tcpRttP95Ms+" ms"}
         info="主机已建立连接样本，非 MCP 请求 RTT"/>
-      <Metric symbol="⌁" label="TCP 已采样连接" value={networkStatus.tcpConnections??"未知"} info={time(latestNodeNetwork?.ts??(host==="swy1"?d.observability.network.at:undefined))}/>
+      <Metric symbol="⌁" label="TCP 已采样连接" value={networkStatus.tcpConnections??"未知"} info={time(latestNodeNetwork?.ts??(isLocalHost?d.observability.network.at:undefined))}/>
       <Metric symbol="▥" label="重传连接数" value={networkStatus.tcpRetransSockets??"未知"} info="采样窗口"/>
-      <Metric symbol="◷" label="GC 耗时" value={host==="swy1"&&runtime.gcDurationMs!==undefined?runtime.gcDurationMs+" ms":"未知"} info="最近 10 秒采样区间"/>
+      <Metric symbol="◷" label="GC 耗时" value={isLocalHost&&runtime.gcDurationMs!==undefined?runtime.gcDurationMs+" ms":"未知"} info="最近 10 秒采样区间"/>
     </div>
     <Panel title="采集完整性" hint="Collector 计数器 · 计数非零表示存在丢失风险，并非全部丢失量">
       <div className="metrics">

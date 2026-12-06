@@ -135,7 +135,7 @@ export function withMultiNodeRouting(
                 }
               : input
           : input;
-        // A newer swy1 coordinator may serve an older gateway peer. Only
+        // A newer coordinator may serve an older peer. Only
         // downgrade when the peer explicitly advertises task_get v1 but has
         // not advertised task_wait at all. Never retry/restart the command,
         // and never mask an explicitly incompatible task_wait contract.
