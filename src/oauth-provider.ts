@@ -351,7 +351,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const record = this.oauthStore.getAccessToken(hashToken(token));
-    if (!record || record.expiresAt < Math.floor(Date.now() / 1000)) {
+    if (!record || record.expiresAt <= Math.floor(Date.now() / 1000)) {
       this.onRejected?.("bearer", "token_missing_or_expired");
       throw new InvalidTokenError("Invalid or expired access token");
     }
@@ -480,7 +480,20 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     replay: PersistedRefreshReplayRecord,
   ): OAuthTokens {
     const derived = this.oauthStore.deriveRefreshRotationTokens(refreshTokenHash, replay);
-    return tokenResponse(derived.accessToken, derived.refreshToken, replay.scopes, this.config.accessTokenTtlSeconds);
+    const now = Math.floor(Date.now() / 1000);
+    const access = this.oauthStore.getAccessToken(hashToken(derived.accessToken));
+    const refresh = this.oauthStore.getRefreshToken(hashToken(derived.refreshToken));
+    // A consumed successor has its own rotation receipt; preserve the existing
+    // retry contract. A revoked refresh token has neither a live row nor one.
+    const successorReplay = refresh ? undefined : this.oauthStore.getRefreshReplay(hashToken(derived.refreshToken));
+    const remaining = Math.min(replay.accessExpiresAt, access?.expiresAt ?? 0) - now;
+    const refreshAlive = refresh ? refresh.expiresAt > now
+      : successorReplay !== undefined && successorReplay.replayUntil >= now && replay.refreshExpiresAt > now;
+    if (remaining <= 0 || !refreshAlive) {
+      this.onRejected?.("refresh", "replay_pair_expired_or_revoked");
+      throw new InvalidGrantError("Invalid refresh token");
+    }
+    return tokenResponse(derived.accessToken, derived.refreshToken, replay.scopes, remaining);
   }
 }
 

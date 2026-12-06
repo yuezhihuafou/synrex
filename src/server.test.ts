@@ -13,7 +13,7 @@ import { loadConfig, type ServerConfig, type ToolMode } from "./config.js";
 import type { LocalAgentProviderAvailability } from "./local-agent-availability.js";
 import { buildLocalAgentProviderStatuses } from "./local-agent-catalog.js";
 import type { SubagentsConfig } from "./local-agent-config.js";
-import { createReviewCheckpointManager } from "./review-checkpoints.js";
+import { createReviewCheckpointManager, readReviewRef } from "./review-checkpoints.js";
 import { ProcessSessionManager } from "./process-sessions.js";
 import { DurableTaskManager } from "./durable-tasks.js";
 import { DiagnosticTrace } from "./diagnostic-trace.js";
@@ -28,6 +28,10 @@ import { writeTestDevspaceConfig } from "./test-support/config.test.js";
 import { expectedToolNames } from "./tool-surface-manifest.js";
 import { EXECUTION_OUTCOME_LOOP } from "./execution-outcome-loop.js";
 import { FAILURE_CONTINUATION_HINT } from "./execution-outcome-loop.js";
+import { MultiNodeRouter } from "./multinode/router.js";
+import { SqliteControlPlaneStore } from "./multinode/store.js";
+import { withMultiNodeRouting } from "./multinode/mcp-routing.js";
+import type { McpRegistrationTarget } from "./mcp-modern-server.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -75,6 +79,35 @@ test("MCP supports a controlled failed command -> repair -> verified goal sequen
   const verified = await context.client.callTool({ name: "exec_command", arguments: { workspaceId, cmd } });
   assert.notEqual(verified.isError, true, "the original acceptance command should now pass");
   assert.equal(structuredContent(verified).exitCode, 0);
+});
+
+test("MCP inspect edit test review remains usable with an unborn nested repository", async (t) => {
+  const context = await fixture(t, { toolMode: "codex", git: true, uiEnabled: false });
+  const nested = join(context.project, "experiments", "unborn");
+  await mkdir(nested, { recursive: true });
+  await git(nested, ["init"]);
+  const indexBefore = await readFile(join(context.project, ".git", "index"));
+  // Real clients discover output schemas before invoking tools. The SDK then
+  // validates structuredContent, including the review scope note.
+  await context.client.listTools();
+  const opened = await callOpen(context.client, context.project);
+  const workspaceId = structuredContent(opened).workspaceId as string;
+  assert.match(contentText(opened), /nested Git repository without a HEAD commit/);
+  const inspected = await context.client.callTool({ name: "read", arguments: { workspaceId, path: "README.md" } });
+  assert.match(contentText(inspected), /hello/);
+  const edited = await context.client.callTool({ name: "apply_patch", arguments: {
+    workspaceId, patch: "*** Begin Patch\n*** Update File: README.md\n@@\n-hello\n+verified edit\n*** End Patch",
+  } });
+  assert.notEqual(edited.isError, true, contentText(edited));
+  const checked = await context.client.callTool({ name: "exec_command", arguments: {
+    workspaceId, cmd: "grep -qx 'verified edit' README.md",
+  } });
+  assert.equal(structuredContent(checked).exitCode, 0);
+  const reviewed = await context.client.callTool({ name: "show_changes", arguments: { workspaceId } });
+  assert.notEqual(reviewed.isError, true, contentText(reviewed));
+  assert.match(contentText(reviewed), /1 file/);
+  assert.match(contentText(reviewed), /nested Git repository without a HEAD commit/);
+  assert.deepEqual(await readFile(join(context.project, ".git", "index")), indexBefore);
 });
 
 test("project learning can explicitly recall sibling ChatGPT worktree notes without granting cross-worktree promotion", async (t) => {
@@ -128,6 +161,66 @@ test("project learning can explicitly recall sibling ChatGPT worktree notes with
     },
   });
   assert.equal(promotion.isError, true, "read-only sibling recall must not grant write or promotion rights");
+});
+
+test("MCP review respects an allowed root inside a parent Git repository", async (t) => {
+  const context = await fixture(t, { toolMode: "codex", git: true, uiEnabled: false, allowedSubdirectory: "approved" });
+  const root = join(context.project, "approved");
+  await context.client.listTools();
+  const workspaceId = structuredContent(await callOpen(context.client, root)).workspaceId as string;
+  await writeFile(join(root, "owned.txt"), "authorized change\n");
+  await writeFile(join(context.project, "outside.txt"), "OUTSIDE_ALLOWED_ROOT\n");
+  const denied = await context.client.callTool({ name: "read", arguments: { workspaceId, path: "../outside.txt" } });
+  assert.equal(denied.isError, true);
+  const reviewed = await context.client.callTool({ name: "show_changes", arguments: { workspaceId } });
+  assert.notEqual(reviewed.isError, true, contentText(reviewed));
+  assert.match(JSON.stringify(reviewed), /authorized change/);
+  assert.doesNotMatch(JSON.stringify(reviewed), /OUTSIDE_ALLOWED_ROOT|outside\.txt/);
+  const historical = await context.client.callTool({ name: "show_changes", arguments: { workspaceId },
+    _meta: { "devspace/reviewRef": structuredContent(reviewed).reviewRef as string } });
+  assert.notEqual(historical.isError, true, contentText(historical));
+  assert.doesNotMatch(JSON.stringify(historical), /OUTSIDE_ALLOWED_ROOT|outside\.txt/);
+});
+
+test("real MCP peer permits a new conversation to inspect an existing remote durable task", async (t) => {
+  const context = await fixture(t, { toolMode: "codex", durableTasks: true, uiEnabled: false });
+  const started = await context.durableTasks!.start({ workspaceId: "ws_original", workspaceRoot: context.project,
+    cwd: context.project, command: "true" }, 1000);
+  assert.ok(started.taskId);
+  const dir = await mkdtemp(join(tmpdir(), "synrex-recovery-coordinator-"));
+  const store = new SqliteControlPlaneStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const capabilities = { toolMode: "codex" as const, features: [], labels: {}, workspaceRoots: [context.project],
+    toolContracts: { open_workspace: 1, task_get: 1 } };
+  const local = store.ensureLocalNode({ platform: { os: "linux", arch: "x64" }, capabilities });
+  const peer = store.registerRemoteNode({ id: "node_real_fixture", platform: { os: "linux", arch: "x64" }, capabilities });
+  await context.client.listTools();
+  const router = new MultiNodeRouter(store, { async call(_node, call) {
+    return context.client.callTool({ name: call.name, arguments: call.arguments, _meta: call.meta });
+  } }, local.id);
+  const handlers = new Map<string, (input: Record<string, unknown>, extra: Record<string, unknown>) => unknown>();
+  const target = { registerTool(name: string, _def: unknown, handler: (i: Record<string, unknown>, e: Record<string, unknown>) => unknown) {
+    handlers.set(name, handler); return {};
+  }, registerResource() { return {}; } } as unknown as McpRegistrationTarget;
+  const routed = withMultiNodeRouting(target, { router, store, localNodeId: local.id });
+  for (const name of ["open_workspace", "task_get"]) {
+    (routed.registerTool as any)(name, {}, () => { throw Error("Unexpected local call"); });
+  }
+  const opened: Array<Record<string, any>> = [];
+  for (const session of ["conversation-a", "conversation-b"]) {
+    const response = await handlers.get("open_workspace")!({ node: peer.id, path: context.project },
+      { _meta: { "openai/session": session } }) as any;
+    opened.push(response.structuredContent);
+  }
+  assert.notEqual(opened[0].workspaceId, opened[1].workspaceId);
+  const taskId = opened[0].pendingTasks[0].taskId;
+  assert.equal(opened[1].pendingTasks[0].taskId, taskId);
+  for (const fields of opened) {
+    const got = await handlers.get("task_get")!({ workspaceId: fields.workspaceId, taskId }, {}) as any;
+    assert.notEqual(got.isError, true, contentText(got));
+    assert.equal(got.structuredContent.taskId, taskId);
+    assert.equal(got.structuredContent.status, "completed");
+  }
 });
 
 test("batch read preserves separate file ranges and existing single-file reads", async (t) => {
@@ -814,6 +907,46 @@ test("codex devspace-log responses satisfy the process output schema", async (t)
   }
 });
 
+test("codex command previews report omitted output and preserve the full log", async (t) => {
+  for (const durableTasks of [false, true]) {
+    await t.test(durableTasks ? "durable" : "process", async (nested) => {
+      const context = await fixture(nested, { toolMode: "codex", durableTasks });
+      const { workspaceId } = structuredContent(await callOpen(context.client, context.project));
+      const fullOutput = Array.from({ length: 25 }, (_, index) => `line-${index}: 结果`).join("\n") + "\n";
+      await writeFile(join(context.project, "output.txt"), fullOutput);
+      const response = await context.client.callTool({
+        name: "exec_command", arguments: { workspaceId, cmd: "cat output.txt" },
+      });
+      const receipt = structuredContent(response);
+      assert.equal(receipt.exitCode, 0);
+      assert.equal(receipt.outputBytes, Buffer.byteLength(fullOutput));
+      assert.equal(receipt.outputTruncated, true, "line compaction must reach the public receipt");
+      assert.match(contentText(response), /output=truncated/);
+      assert.match(contentText(response), /line-24/);
+      assert.doesNotMatch(contentText(response), /line-0:/);
+
+      const previousRunRoot = process.env.DEVSPACE_COMPACT_RUN_ROOT;
+      process.env.DEVSPACE_COMPACT_RUN_ROOT = join(context.project, "..", ".runs");
+      try {
+        const log = await context.client.callTool({
+          name: "exec_command",
+          arguments: { workspaceId, cmd: `devspace-log read ${receipt.runId} 1 30` },
+        });
+        assert.equal(contentText(log).trim(), fullOutput.trim());
+      } finally {
+        if (previousRunRoot === undefined) delete process.env.DEVSPACE_COMPACT_RUN_ROOT;
+        else process.env.DEVSPACE_COMPACT_RUN_ROOT = previousRunRoot;
+      }
+
+      const short = await context.client.callTool({
+        name: "exec_command", arguments: { workspaceId, cmd: "printf 'short result\\n'" },
+      });
+      assert.equal(structuredContent(short).outputTruncated, false);
+      assert.doesNotMatch(contentText(short), /output=truncated/);
+    });
+  }
+});
+
 test("codex durable task compatibility tools expose an MCP-like lifecycle", async (t) => {
   const context = await fixture(t, { toolMode: "codex", durableTasks: true });
   const opened = structuredContent(await callOpen(context.client, context.project, "task-lifecycle-a"));
@@ -1076,6 +1209,7 @@ test("project tool keeps architecture results compact unless detail is requested
 
 test("show_changes blocks deterministic architecture violations without blocking ordinary new files", async (t) => {
   const context = await fixture(t, { toolMode: "codex", git: true });
+  await context.client.listTools();
   await mkdir(join(context.project, "src"), { recursive: true });
   await writeFile(join(context.project, "src", "a.ts"), "export const a = 1;\n");
   await writeFile(join(context.project, "src", "b.ts"), "export const b = 2;\n");
@@ -1116,7 +1250,7 @@ test("show_changes blocks deterministic architecture violations without blocking
   const ordinary = await context.client.callTool({ name: "show_changes", arguments: { workspaceId } });
   assert.equal(ordinary.isError, undefined);
 
-  await writeFile(join(context.project, "src", "a.ts"), 'import { b } from "./b.js";\nexport const a = b;\n');
+  await writeFile(join(context.project, "src", "a.ts"), 'import { b } from "./b.js";\nexport const a = b;\n' + '// large review recovery\n'.repeat(6000));
   const violating = await context.client.callTool({ name: "show_changes", arguments: { workspaceId } });
   assert.equal(violating.isError, true);
   assert.match(contentText(violating), /Architecture conformance failed/);
@@ -1124,14 +1258,20 @@ test("show_changes blocks deterministic architecture violations without blocking
   const violatingCard = (violating._meta as {
     card?: { payload?: { patch?: string } };
   } | undefined)?.card;
-  assert.match(violatingCard?.payload?.patch ?? "", /import \{ b \}/);
+  const rejectedRef = structuredContent(violating).reviewRef as string;
+  const full = await readReviewRef(context.project, rejectedRef);
+  assert.match(full.patch, /import \{ b \}/);
+  assert.ok(Buffer.byteLength(full.patch) > 96 * 1024);
+  assert.ok((violatingCard?.payload?.patch?.length ?? 0) < full.patch.length);
+  const restoredViolation = await context.client.callTool({ name: "show_changes", arguments: { workspaceId },
+    _meta: { "devspace/reviewRef": rejectedRef } });
+  assert.equal(structuredContent(restoredViolation).reviewRef, rejectedRef);
+  assert.match(contentText(restoredViolation), /Architecture conformance failed/);
 
   const repeatedViolation = await context.client.callTool({ name: "show_changes", arguments: { workspaceId } });
   assert.equal(repeatedViolation.isError, true);
-  const repeatedCard = (repeatedViolation._meta as {
-    card?: { payload?: { patch?: string } };
-  } | undefined)?.card;
-  assert.match(repeatedCard?.payload?.patch ?? "", /import \{ b \}/);
+  const repeated = await readReviewRef(context.project, structuredContent(repeatedViolation).reviewRef as string);
+  assert.match(repeated.patch, /import \{ b \}/);
 });
 
 test("UI metadata is limited to workspace, review and user-initiated workflow continuation", async (t) => {
@@ -1803,6 +1943,7 @@ async function fixture(
     uiEnabled?: boolean;
     durableTasks?: boolean;
     semantic?: SerenaSemanticManager;
+    allowedSubdirectory?: string;
   } = {},
 ): Promise<ServerFixture> {
   const root = await mkdtemp(join(tmpdir(), "devspace-server-test-"));
@@ -1832,12 +1973,17 @@ async function fixture(
     await git(project, ["commit", "-m", "Initial commit"]);
   }
 
+  if (options.allowedSubdirectory) {
+    await mkdir(join(project, options.allowedSubdirectory), { recursive: true });
+    await writeFile(join(project, options.allowedSubdirectory, "owned.txt"), "owned\n");
+  }
+
   const initialProviderAvailability = typeof options.localAgentProviders === "function"
     ? options.localAgentProviders()
     : options.localAgentProviders ?? [];
   const loadedConfig = loadConfig(writeTestDevspaceConfig(join(root, ".config"), {
     server: { port: 1 },
-    workspaces: { allowedRoots: [root], worktreeRoot: join(root, ".worktrees") },
+    workspaces: { allowedRoots: [options.allowedSubdirectory ? join(project, options.allowedSubdirectory) : root], worktreeRoot: join(root, ".worktrees") },
     skills: { agentDir },
     subagents: {
       enabled: options.localAgentProviders !== undefined,

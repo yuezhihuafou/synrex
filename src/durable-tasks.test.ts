@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -263,6 +265,7 @@ test("cancel falls back to the runner PID when systemd stop fails", async () => 
   const root = await mkdtemp(path.join(tmpdir(), "devspace-durable-cancel-fallback-"));
   const stoppedUnits: string[] = [];
   const killed: number[] = [];
+  let ownedRunner: ReturnType<typeof spawn> | undefined;
   try {
     const manager = new DurableTaskManager({
       runRoot: root,
@@ -288,16 +291,67 @@ test("cancel falls back to the runner PID when systemd stop fails", async () => 
     const indexPath = path.join(root, ".task-index", `${snapshot.taskId}.json`);
     const pointer = JSON.parse(await readFile(indexPath, "utf8")) as { taskPath: string };
     const state = JSON.parse(await readFile(pointer.taskPath, "utf8")) as Record<string, unknown>;
-    state.runnerPid = 4242;
+    // An actual owned process advertises this unique request path in argv.
+    // The cancellation adapter records signals without delivering them.
+    ownedRunner = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", path.join(path.dirname(pointer.taskPath), "request.json")], {
+      detached: process.platform !== "win32", stdio: "ignore",
+    });
+    await once(ownedRunner, "spawn");
+    state.runnerPid = ownedRunner.pid;
     state.unitName = "devspace-task-missing";
     await writeFile(pointer.taskPath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
 
     await manager.cancel(workspaceRoot, snapshot.taskId);
     assert.deepEqual(stoppedUnits, ["devspace-task-missing"]);
-    assert.deepEqual(killed, [process.platform === "win32" ? 4242 : -4242]);
+    assert.deepEqual(killed, [process.platform === "win32" ? ownedRunner.pid : -ownedRunner.pid!]);
   } finally {
+    if (ownedRunner) {
+      const closed = once(ownedRunner, "close");
+      ownedRunner.kill();
+      await closed;
+    }
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("cancel never signals an unrelated reused runner PID on Linux", async (t) => {
+  if (process.platform !== "linux") return t.skip("Linux runner identity uses /proc");
+  const root = await mkdtemp(path.join(tmpdir(), "synrex-cancel-pid-reuse-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let requestPath = "";
+  const manager = new DurableTaskManager({ runRoot: root,
+    launchTask: async (input) => { requestPath = input.requestPath; } });
+  const started = await manager.start({ workspaceId: "ws_cancel_reuse", workspaceRoot: root, cwd: root, command: "true" }, 0);
+  const taskPath = path.join(path.dirname(requestPath), "task.json");
+  const state = JSON.parse(await readFile(taskPath, "utf8"));
+  state.runnerPid = process.pid;
+  await writeFile(taskPath, JSON.stringify(state));
+  const signals: number[] = [];
+  const recovered = new DurableTaskManager({ runRoot: root, systemdAvailable: () => false,
+    killProcess: (pid) => { signals.push(pid); } });
+  await recovered.cancel(root, started.taskId!);
+  assert.deepEqual(signals, [], "the cancellation marker must not authorize a signal to an unrelated PID");
+  assert.equal((await recovered.get(root, started.taskId!)).status, "cancelled");
+});
+
+test("a delayed runner cannot execute after reconciliation has committed a terminal task state", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "synrex-late-runner-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let requestPath = "";
+  const manager = new DurableTaskManager({ runRoot: root, systemdAvailable: () => false,
+    launchTask: async (input) => { requestPath = input.requestPath; } });
+  const started = await manager.start({ workspaceId: "ws_late", workspaceRoot: root, cwd: root,
+    command: `${node} -e "require('fs').writeFileSync('unexpected.txt', 'side effect')"` }, 0);
+  const taskPath = path.join(path.dirname(requestPath), "task.json");
+  const state = JSON.parse(await readFile(taskPath, "utf8"));
+  state.lastUpdatedAt = "2000-01-01T00:00:00Z";
+  await writeFile(taskPath, JSON.stringify(state));
+  assert.equal((await manager.get(root, started.taskId!, { acknowledge: false })).status, "failed");
+  const terminal = await readFile(taskPath, "utf8");
+  assert.equal(await runDurableTask(requestPath), 1);
+  await assert.rejects(() => readFile(path.join(root, "unexpected.txt")), /ENOENT/);
+  assert.equal(await readFile(taskPath, "utf8"), terminal);
+  assert.equal((await manager.pendingNotifications(root))[0]?.status, "failed");
 });
 
 test("a dead input_required task reconciles to failed", async () => {

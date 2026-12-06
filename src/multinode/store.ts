@@ -43,6 +43,8 @@ export interface ControlPlaneStore {
   bindTask(input: { taskId: string; nodeId: string; workspaceId: string; localTaskId: string; runId?: string }): TaskRoute;
   resolveTask(taskId: string): TaskRoute | undefined;
   findTaskByLocal(nodeId: string, localTaskId: string): TaskRoute | undefined;
+  grantTaskWorkspace(taskId: string, workspaceId: string, nodeId: string): void;
+  canAccessTask(taskId: string, workspaceId: string, nodeId: string): boolean;
   close?(): void;
 }
 
@@ -51,6 +53,19 @@ export class SqliteControlPlaneStore implements ControlPlaneStore {
 
   constructor(stateDir: string) {
     this.database = openDatabase(stateDir);
+    // Additive recovery associations in the existing control-plane database.
+    // Older pinned builds can still read their original routes and migration
+    // history; rollback merely loses the new cross-conversation access path.
+    this.database.sqlite.exec(`
+      create table if not exists task_route_workspaces (
+        task_id text not null references task_routes(task_id) on delete cascade,
+        workspace_id text not null references workspace_routes(workspace_id) on delete cascade,
+        node_id text not null,
+        local_task_id text not null,
+        local_workspace_id text not null,
+        primary key (task_id, workspace_id)
+      );
+    `);
   }
 
   ensureLocalNode(input: NodeRegistration): ExecutionNode {
@@ -261,6 +276,34 @@ export class SqliteControlPlaneStore implements ControlPlaneStore {
       createdAt: row.createdAt,
       lastUsedAt: row.lastUsedAt,
     };
+  }
+
+  /** Call only after the owning peer has returned this task for the workspace. */
+  grantTaskWorkspace(taskId: string, workspaceId: string, nodeId: string): void {
+    const task = this.resolveTask(taskId);
+    const workspace = this.resolveWorkspace(workspaceId);
+    if (!task || !workspace || task.nodeId !== nodeId || workspace.nodeId !== nodeId) {
+      throw new Error(`Cannot grant task ${taskId} to workspace ${workspaceId}: execution node mismatch.`);
+    }
+    this.database.sqlite.prepare(`
+      insert into task_route_workspaces (task_id, workspace_id, node_id, local_task_id, local_workspace_id)
+      values (?, ?, ?, ?, ?)
+      on conflict(task_id, workspace_id) do update set
+        node_id=excluded.node_id, local_task_id=excluded.local_task_id, local_workspace_id=excluded.local_workspace_id
+    `).run(taskId, workspaceId, nodeId, task.localTaskId, workspace.localWorkspaceId);
+  }
+
+  canAccessTask(taskId: string, workspaceId: string, nodeId: string): boolean {
+    const task = this.resolveTask(taskId);
+    const workspace = this.resolveWorkspace(workspaceId);
+    if (!task || !workspace || task.nodeId !== nodeId || workspace.nodeId !== nodeId) return false;
+    if (task.workspaceId === workspaceId) return true;
+    // Snapshot the local identities in each grant so rebinding either opaque
+    // handle cannot silently transfer an earlier authorization to a new owner.
+    return Boolean(this.database.sqlite.prepare(`
+      select 1 from task_route_workspaces
+      where task_id=? and workspace_id=? and node_id=? and local_task_id=? and local_workspace_id=?
+    `).get(taskId, workspaceId, nodeId, task.localTaskId, workspace.localWorkspaceId));
   }
 
   close(): void {

@@ -555,7 +555,7 @@ function registerMcpSurface(
         agents: z.array(workspaceLocalAgentOutputSchema).optional(),
         skillDiagnostics: z.array(z.unknown()).optional(),
         review: z.discriminatedUnion("available", [
-          z.object({ available: z.literal(true) }),
+          z.object({ available: z.literal(true), note: z.string().optional() }),
           z.object({
             available: z.literal(false),
             reason: z.string(),
@@ -697,6 +697,7 @@ function registerMcpSurface(
                 : `Opened workspace ${workspace.id}.`,
             `Root: ${workspace.root}`,
             `Mode: ${workspace.mode}`,
+            review.available ? review.note : undefined,
             loadedAgentsFiles.length > 0
               ? `Loaded project instructions: ${loadedAgentsFiles.map((file) => file.path).join(", ")}`
               : undefined,

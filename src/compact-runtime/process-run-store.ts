@@ -108,9 +108,9 @@ export class ProcessRunLogger {
     });
   }
 
-  append(output: string): void {
-    if (!output || this.closed || this.writeError) return;
-    const buffer = Buffer.from(output, "utf8");
+  append(output: string | Buffer): void {
+    if (!output.length || this.closed || this.writeError) return;
+    const buffer = typeof output === "string" ? Buffer.from(output, "utf8") : output;
     try {
       writeSync(this.fd, buffer, 0, buffer.length);
     } catch (error) {

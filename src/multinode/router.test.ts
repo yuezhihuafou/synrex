@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { MultiNodeRouter, type NodeToolCall, type NodeToolResult, type NodeTransport } from "./router.js";
+import { MultiNodeRouter, readRecoverableTaskIds, type NodeToolCall, type NodeToolResult, type NodeTransport } from "./router.js";
 import { SqliteControlPlaneStore } from "./store.js";
 
 class FakeTransport implements NodeTransport {
@@ -19,6 +19,13 @@ class FakeTransport implements NodeTransport {
     return { structuredContent: { workspaceId: input.arguments.workspaceId, ok: true } };
   }
 }
+
+test("recovery accepts legacy task handles but rejects error receipts and unrelated text", () => {
+  const taskId = "task_12345678-1234-1234-1234-123456789abc";
+  const result = { structuredContent: { pendingTasks: [{ taskId }], activeTasks: [{ taskId }], result: "task_abcdefabcdefabcd" } };
+  assert.deepEqual(readRecoverableTaskIds(result), [taskId]);
+  assert.deepEqual(readRecoverableTaskIds({ ...result, isError: true }), []);
+});
 
 test("draining and offline gateway never reroute or replay new work; existing reads still work", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "synrex-peer-drain-"));
@@ -63,7 +70,8 @@ test("router keeps host schema stable and rewrites only workspace identity", asy
   const globalWorkspaceId = (opened.structuredContent as Record<string, unknown>).workspaceId as string;
   assert.match(globalWorkspaceId, /^ws_[0-9a-f]{20}$/);
   assert.notEqual(globalWorkspaceId, "ws_local");
-  assert.equal((opened.content as Array<{ text: string }>)[0]?.text, `Opened workspace ${globalWorkspaceId}.`);
+  assert.equal((opened.content as Array<{ text: string }>)[0]?.text, "Opened workspace ws_local.");
+  assert.match(JSON.stringify(opened.content), new RegExp(`workspaceId=${globalWorkspaceId}`));
 
   await router.callWorkspaceTool({
     workspaceId: globalWorkspaceId,
@@ -72,6 +80,33 @@ test("router keeps host schema stable and rewrites only workspace identity", asy
   });
   assert.equal(transport.calls[1]?.nodeId, node.id);
   assert.equal(transport.calls[1]?.input.arguments.workspaceId, "ws_local");
+});
+
+test("workspace routing preserves file log patch and nested payload bytes containing local IDs", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "synrex-source-route-"));
+  const store = new SqliteControlPlaneStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const node = store.ensureLocalNode({ platform: { os: "linux", arch: "x64" }, capabilities: { toolMode: "codex", features: [], labels: {} } });
+  const source = 'const id = "ws_local"; // ws_local_suffix\n';
+  const payload = { workspaceId: "ws_local", detail: { workspaceId: "ws_local" }, patch: source };
+  const router = new MultiNodeRouter(store, { async call(_node, call) {
+    if (call.name === "open_workspace") return { structuredContent: { workspaceId: "ws_local", root: "/repo" } };
+    return { content: [{ type: "text", text: source }], structuredContent: {
+      workspaceId: "ws_local", result: source, sourceResult: source, payload,
+    }, _meta: { card: { workspaceId: "ws_local", payload } } };
+  } }, node.id);
+  const opened = await router.openWorkspace({ arguments: { path: "/repo" } });
+  const workspaceId = (opened.structuredContent as any).workspaceId;
+  for (const name of ["read", "exec_command", "show_changes"]) {
+    const result = await router.callWorkspaceTool({ workspaceId, name, arguments: {} }) as any;
+    assert.equal(result.content[0].text, source);
+    assert.equal(result.structuredContent.result, source);
+    assert.equal(result.structuredContent.sourceResult, source);
+    assert.deepEqual(result.structuredContent.payload, payload);
+    assert.deepEqual(result._meta.card.payload, payload);
+    assert.equal(result.structuredContent.workspaceId, workspaceId);
+    assert.equal(result._meta.card.workspaceId, workspaceId);
+  }
 });
 
 test("remote workspace recovery binds pending local tasks to stable global task routes", async (t) => {
@@ -120,7 +155,7 @@ test("remote workspace recovery binds pending local tasks to stable global task 
   assert.equal(route?.nodeId, remote.id);
   assert.equal(route?.workspaceId, structured.workspaceId);
   assert.equal(route?.localTaskId, localTaskId);
-  assert.match((opened.content as Array<{ text: string }>)[0]?.text ?? "", new RegExp(globalTaskId));
+  assert.match(JSON.stringify(opened.content), new RegExp(`taskId=${globalTaskId}`));
 });
 
 test("remote workspace recovery maps active task handles and retains their global identities", async (t) => {
