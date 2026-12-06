@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as z from "zod/v4";
 import { CommandWorkbenchStore } from "./command-workbench-store.js";
-import { runCommandTurn, validateProviderBaseUrl } from "./command-workbench-llm.js";
+import { runCommandTurn, validateProviderBaseUrl, type CommandStreamEvent } from "./command-workbench-llm.js";
 import { ToolInvoker } from "./tool-invoker.js";
 
 function makeInvoker() {
@@ -156,5 +156,81 @@ test("runCommandTurn supports Anthropic and Gemini tool protocols and redacts AP
       assert.match(error.message, /\[REDACTED\]/);
       return true;
     },
+  );
+});
+
+test("runCommandTurn emits ordered stream events, preserves bounded inline images, and honors AbortSignal", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "synrex-cmd-stream-"));
+  const store = new CommandWorkbenchStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+
+  const invoker = new ToolInvoker();
+  (invoker.registrationTarget.registerTool as unknown as (
+    name: string,
+    def: Record<string, unknown>,
+    handler: (input: Record<string, unknown>) => unknown,
+  ) => void)(
+    "capture_frame",
+    { description: "Capture snapshot", inputSchema: { topic: z.string() } },
+    async () => ({
+      content: [
+        { type: "text", text: "Captured JPEG snapshot" },
+        { type: "image", mimeType: "image/jpeg", data: "ZmFrZS1qcGVn" },
+        { type: "image", mimeType: "image/svg+xml", data: "PHN2Zz48L3N2Zz4=" },
+      ],
+      structuredContent: { status: "ok", runId: "run_snap_1" },
+    }),
+  );
+
+  const session = store.createSession({ provider: "openai", model: "qwen2.5-coder", baseUrl: "http://127.0.0.1:11434/v1" });
+  const events: CommandStreamEvent[] = [];
+  let step = 0;
+  const result = await runCommandTurn({
+    session,
+    prompt: "Capture camera snapshot",
+    systemInstructions: "",
+    executor: invoker,
+    store,
+    onEvent: (event) => events.push(event),
+    fetchImpl: async () => {
+      step += 1;
+      if (step === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: "Capturing now.",
+              tool_calls: [{ id: "tc_img", type: "function", function: { name: "capture_frame", arguments: "{\"topic\":\"/cam\"}" } }],
+            },
+          }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "Snapshot verified." } }],
+      }), { status: 200 });
+    },
+  });
+
+  assert.deepEqual(
+    events.map((e) => e.type),
+    ["user_saved", "step_started", "assistant_message", "tool_started", "tool_finished", "step_started", "assistant_message", "done"],
+  );
+  const toolMsg = result.newMessages.find((m) => m.role === "tool");
+  const images = toolMsg?.structured?.images as Array<{ mimeType: string; data: string }> | undefined;
+  assert.deepEqual(images, [{ mimeType: "image/jpeg", data: "ZmFrZS1qcGVn" }]);
+  assert.equal(toolMsg?.structured?.runId, "run_snap_1");
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    async () => runCommandTurn({
+      session,
+      prompt: "Should abort immediately",
+      systemInstructions: "",
+      executor: invoker,
+      store,
+      signal: controller.signal,
+      fetchImpl: async () => { throw new Error("fetch must not be called when already aborted"); },
+    }),
+    /cancelled by operator/i,
   );
 });

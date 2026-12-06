@@ -277,6 +277,37 @@ test("Command Workbench HTTP endpoints enforce owner auth, CSRF, and execute rou
   assert.equal(invoked[0]?.node, "workstation");
   assert.equal(turn.newMessages.at(-1)?.content, "Host session ws_host_1 is online.");
 
+  // Verify SSE streaming turn endpoint enforces auth/origin and streams ordered SSE frames
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Unauth stream" }),
+  })).status, 401);
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Bad origin stream" }),
+  })).status, 403);
+
+  turnCalls = 0;
+  const streamResp = await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Stream workstation check" }),
+  });
+  assert.equal(streamResp.status, 200);
+  assert.match(streamResp.headers.get("content-type") ?? "", /text\/event-stream/);
+  const rawSse = await streamResp.text();
+  const sseEvents = rawSse
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block.startsWith("data:"))
+    .map((block) => JSON.parse(block.slice(5).trim()) as { type: string });
+  assert.deepEqual(
+    sseEvents.map((e) => e.type),
+    ["user_saved", "step_started", "assistant_message", "tool_started", "tool_finished", "step_started", "assistant_message", "done"],
+  );
+
   assert.equal((await fetch(`${base}/sessions/${created.session.id}`, {
     method: "DELETE",
     headers: { cookie, origin: "https://evil.example.test" },

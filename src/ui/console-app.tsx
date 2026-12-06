@@ -328,54 +328,55 @@ await getJson("/console/api/login",{ method:"POST",headers:{"content-type":"appl
   </div></main>;
 }
 function Overview({ d, go }: {d:Snapshot;go:(v:View)=>void}) {
+  const zh = activeLocale === "zh";
   const online=d.nodes.filter(x=>x.health==="online").length;
   const active=d.workflows.filter(x=>x.status==="active").length;
   const sources=[
-    ["节点心跳",d.dataFreshness?.nodes],
-    ["工作流检查点",d.dataFreshness?.workflows],
-    ["已核验本地任务",d.dataFreshness?.tasks],
-    ["MCP 诊断事件",d.dataFreshness?.diagnostics],
-    ["Core 资源采样",d.dataFreshness?.runtime],
+    [zh?"节点心跳":"Node heartbeats",d.dataFreshness?.nodes],
+    [zh?"工作流检查点":"Workflow checkpoints",d.dataFreshness?.workflows],
+    [zh?"已核验本地任务":"Verified local tasks",d.dataFreshness?.tasks],
+    [zh?"MCP 诊断事件":"MCP diagnostic events",d.dataFreshness?.diagnostics],
+    [zh?"Core 资源采样":"Core runtime samples",d.dataFreshness?.runtime],
   ] as const;
   return <div className="stack">
     <RexPerformance d={d}/>
     <div className="metrics">
-      <Metric label="在线节点" value={`${online} / ${d.nodes.length}`} info="计算网络" symbol="⌘"/>
-      <Metric label="标记 active 的工作流" value={active} info="持久检查点，不代表当前进程" symbol="☷"/>
-      <Metric label="任务索引" value={d.tasks.length} info="最近 30 项" symbol=">_"/>
-      <Metric label="待确认请求" value={d.diagnostics.requests.filter(x=>x.classification!=="rev_http_completed").length}
-        info="诊断时间线" symbol="⌁"/>
+      <Metric label={zh?"在线节点":"Online Nodes"} value={`${online} / ${d.nodes.length}`} info={zh?"计算网络":"Host mesh"} symbol="⌘"/>
+      <Metric label={zh?"标记 active 的工作流":"Active Workflows"} value={active} info={zh?"持久检查点，不代表当前进程":"Durable checkpoints, not live processes"} symbol="☷"/>
+      <Metric label={zh?"任务索引":"Indexed Tasks"} value={d.tasks.length} info={zh?"最近 30 项":"Latest 30 items"} symbol=">_"/>
+      <Metric label={zh?"待确认请求":"Pending Requests"} value={d.diagnostics.requests.filter(x=>x.classification!=="rev_http_completed").length}
+        info={zh?"诊断时间线":"Diagnostic timeline"} symbol="⌁"/>
     </div>
     {d.execution&&<div className="metrics">
-      <Metric label="工作流自报完成率" value={d.execution.selfReportedCompletionRate===null?"无样本":d.execution.selfReportedCompletionRate+"%"}
-        info="仅限最近保存的终态工作流，不是 GPT 真正成功率" symbol="☷"/>
-      <Metric label="任务退出成功 / 失败" value={`${d.execution.confirmedTaskSuccesses} / ${d.execution.confirmedTaskFailures}`}
-        info="仅已记录的任务终态；不是用户目标完成数" symbol=">_"/>
-      <Metric label="阻塞工作流" value={d.execution.workflowBlocked} info="可从工作流继续" symbol="⌁"/>
-      <Metric label="人工催促次数" value="不可观测" info="MCP 无法读取用户对话消息，不虚构统计" symbol="·"/>
+      <Metric label={zh?"工作流自报完成率":"Self-Reported Workflow Completion"} value={d.execution.selfReportedCompletionRate===null?(zh?"无样本":"No data"):d.execution.selfReportedCompletionRate+"%"}
+        info={zh?"仅限最近保存的终态工作流，不是模型真正成功率":"Recent terminal workflows only; not true model success rate"} symbol="☷"/>
+      <Metric label={zh?"任务退出成功 / 失败":"Task Exit OK / Failed"} value={`${d.execution.confirmedTaskSuccesses} / ${d.execution.confirmedTaskFailures}`}
+        info={zh?"仅已记录的任务终态；不是用户目标完成数":"Recorded terminal tasks only"} symbol=">_"/>
+      <Metric label={zh?"阻塞工作流":"Blocked Workflows"} value={d.execution.workflowBlocked} info={zh?"可从工作流继续":"Resumable from checkpoint"} symbol="⌁"/>
+      <Metric label={zh?"人工催促次数":"Manual Nudges"} value={zh?"不可观测":"Not observable"} info={zh?"MCP 无法读取用户对话消息，不虚构统计":"MCP cannot read client chat messages"} symbol="·"/>
     </div>}
-    {d.execution&&Object.keys(d.execution.failureCategories).length>0&&<Panel title="可观察失败原因" hint="仅来自工具执行事件中的错误类别，不代表根因或用户目标失败">
+    {d.execution&&Object.keys(d.execution.failureCategories).length>0&&<Panel title={zh?"可观察失败原因":"Observed Failure Categories"} hint={zh?"仅来自工具执行事件中的错误类别，不代表根因或用户目标失败":"Derived from tool error categories only"}>
       {Object.entries(d.execution.failureCategories).sort((a,b)=>b[1]-a[1]).map(([reason,count])=>
-        <div key={reason} className="list-row"><strong className="grow">{reason}</strong><span>{count} 次</span></div>)}
+        <div key={reason} className="list-row"><strong className="grow">{reason}</strong><span>{count} {zh?"次":"x"}</span></div>)}
     </Panel>}
-    {d.delegation&&<Panel title="GPT / Subagent 委派效率" hint="近 24 小时 · 本机工作区 · 历史记录只读聚合">
+    {d.delegation&&<Panel title={zh?"Agent / Subagent 委派效率":"Agent / Subagent Delegation"} hint={zh?"近 24 小时 · 本机工作区 · 历史记录只读聚合":"Last 24h · local workspace · read-only history aggregate"}>
       <div className="metrics">
-        <Metric label="MCP 工具调用" value={d.delegation.totals.observedMcpToolCalls}
-          info="服务端观测调用，不等于 GPT 内部推理" symbol="⌘"/>
-        <Metric label="新建 Subagent" value={d.delegation.totals.agentSessionsStarted}
-          info="会话数；继续会话不会重复计数" symbol="◇"/>
-        <Metric label="Agent 执行时长" value={Math.round(d.delegation.totals.agentExecutionMs/1000)+" s"}
-          info="已记录终态 Agent 回合之和" symbol="◷"/>
-        <Metric label="Agent 回合成功率" value={d.delegation.totals.agentTurnSuccessPercent===null
-          ?"无样本":d.delegation.totals.agentTurnSuccessPercent+"%"}
-          info="非用户任务完成率" symbol="✓"/>
+        <Metric label={zh?"MCP 工具调用":"MCP Tool Calls"} value={d.delegation.totals.observedMcpToolCalls}
+          info={zh?"服务端观测调用，不等于模型内部推理":"Server-observed calls"} symbol="⌘"/>
+        <Metric label={zh?"新建 Subagent":"Subagent Sessions"} value={d.delegation.totals.agentSessionsStarted}
+          info={zh?"会话数；继续会话不会重复计数":"Unique sessions started"} symbol="◇"/>
+        <Metric label={zh?"Agent 执行时长":"Agent Runtime"} value={Math.round(d.delegation.totals.agentExecutionMs/1000)+" s"}
+          info={zh?"已记录终态 Agent 回合之和":"Sum of completed agent turns"} symbol="◷"/>
+        <Metric label={zh?"Agent 回合成功率":"Agent Turn Success"} value={d.delegation.totals.agentTurnSuccessPercent===null
+          ?(zh?"无样本":"No data"):d.delegation.totals.agentTurnSuccessPercent+"%"}
+          info={zh?"非用户任务完成率":"Turn exit rate, not user goal rate"} symbol="✓"/>
       </div>
       <p className="footnote">{d.delegation.source.note}</p>
       {(d.delegation.source.diagnosticsCapped||d.delegation.source.agentRecordsCapped)&&
-        <p className="footnote">部分历史日志已达到读取上限，当前指标只表示已观测样本，不代表完整周期总量。</p>}
-      {!d.delegation.source.agentsAvailable&&<p className="footnote">本地 Agent 记录暂不可用，委派数据不能视为零使用量。</p>}
+        <p className="footnote">{zh?"部分历史日志已达到读取上限，当前指标只表示已观测样本，不代表完整周期总量。":"Some logs hit read caps; metrics reflect observed samples only."}</p>}
+      {!d.delegation.source.agentsAvailable&&<p className="footnote">{zh?"本地 Agent 记录暂不可用，委派数据不能视为零使用量。":"Local agent records unavailable; do not read as zero usage."}</p>}
       <div className="table-scroll"><table><thead><tr>
-        <th>工作区</th><th>MCP 工具调用</th><th>Subagent 新会话</th><th>Agent 回合成功 / 失败</th><th>Agent 时长</th>
+        <th>{zh?"工作区":"Workspace"}</th><th>{zh?"MCP 工具调用":"MCP Calls"}</th><th>{zh?"Subagent 新会话":"New Subagents"}</th><th>{zh?"Agent 回合成功 / 失败":"Turns OK / Fail"}</th><th>{zh?"Agent 时长":"Duration"}</th>
       </tr></thead><tbody>
         {d.delegation.workspaces.map(w=><tr key={w.workspaceId}>
           <td><code title={w.workspaceId}>{w.workspaceId}</code></td>
@@ -385,9 +386,9 @@ function Overview({ d, go }: {d:Snapshot;go:(v:View)=>void}) {
         </tr>)}
       </tbody></table></div>
       {d.delegation.agentTasks.length>0&&<>
-        <p className="footnote">最近 Agent 任务（Agent ID 是独立执行标识，并非 GPT 用户任务 ID）</p>
+        <p className="footnote">{zh?"最近 Agent 任务（Agent ID 是独立执行标识，并非用户任务 ID）":"Recent agent runs (independent execution IDs)"}</p>
         <div className="table-scroll"><table><thead><tr>
-          <th>Agent ID</th><th>Provider</th><th>状态</th><th>回合成功 / 失败</th><th>耗时</th>
+          <th>Agent ID</th><th>Provider</th><th>{zh?"状态":"State"}</th><th>{zh?"回合成功 / 失败":"Turns OK / Fail"}</th><th>{zh?"耗时":"Duration"}</th>
         </tr></thead><tbody>
           {d.delegation.agentTasks.slice(0,10).map(a=><tr key={a.agentId}>
             <td><code>{a.agentId}</code></td><td>{a.provider}</td><td>{a.state}</td>
@@ -396,29 +397,29 @@ function Overview({ d, go }: {d:Snapshot;go:(v:View)=>void}) {
         </tbody></table></div>
       </>}
     </Panel>}
-    <Panel title="数据源最近活动" hint="快照刷新不代表数据源有新事件；空闲不等于离线">
-      <p className="footnote">快照读取：{time(d.dataFreshness?.sampledAt??d.generatedAt)}。下列时间分别来自原始数据源，不是页面刷新时间。</p>
+    <Panel title={zh?"数据源最近活动":"Data Source Freshness"} hint={zh?"快照刷新不代表数据源有新事件；空闲不等于离线":"Snapshot refresh does not imply new events; idle is not offline"}>
+      <p className="footnote">{zh?"快照读取：":"Snapshot read: "}{time(d.dataFreshness?.sampledAt??d.generatedAt)}.</p>
       {sources.map(([label,lastAt])=><div className="list-row" key={label}>
-        <strong className="grow">{label}</strong><span>{lastAt?time(lastAt):"无可核验数据"}</span>
+        <strong className="grow">{label}</strong><span>{lastAt?time(lastAt):(zh?"无可核验数据":"No verified data")}</span>
       </div>)}
     </Panel>
     <div className="columns">
-      <Panel title="执行节点" hint="主机运行状态" extra={<button className="link" onClick={()=>go("nodes")}>查看全部 →</button>}>
+      <Panel title={zh?"执行节点":"Execution Nodes"} hint={zh?"主机运行状态":"Host mesh status"} extra={<button className="link" onClick={()=>go("nodes")}>{zh?"查看全部 →":"View all →"}</button>}>
         {d.nodes.map(n=><div className="list-row" key={n.id}><span className="round-symbol">⌘</span>
-          <div className="grow"><strong>{n.alias}</strong><small>{n.kind==="local"?"主服务":"远程主机"} · {n.os}</small></div><Badge value={n.health}/></div>)}
-        {!d.nodes.length&&<Blank>暂无登记节点</Blank>}
+          <div className="grow"><strong>{n.alias}</strong><small>{n.kind==="local"?(zh?"主服务":"Local host"):(zh?"远程主机":"Remote peer")} · {n.os}</small></div><Badge value={n.health}/></div>)}
+        {!d.nodes.length&&<Blank>{zh?"暂无登记节点":"No registered nodes"}</Blank>}
       </Panel>
-      <Panel title="近期工作流" hint="保存的进度与恢复入口" extra={<button className="link" onClick={()=>go("workflows")}>查看全部 →</button>}>
+      <Panel title={zh?"近期工作流":"Recent Workflows"} hint={zh?"保存的进度与恢复入口":"Saved checkpoints and resume handles"} extra={<button className="link" onClick={()=>go("workflows")}>{zh?"查看全部 →":"View all →"}</button>}>
         {d.workflows.slice(0,4).map(w=><div className="list-row" key={w.id}><span className="round-symbol">☷</span>
           <div className="grow"><strong>{w.title}</strong><small>{w.workspace} · {time(w.updatedAt)}</small></div><Badge value={w.status}/></div>)}
-        {!d.workflows.length&&<Blank>暂无保存的工作流</Blank>}
+        {!d.workflows.length&&<Blank>{zh?"暂无保存的工作流":"No saved workflows"}</Blank>}
       </Panel>
     </div>
-    <Panel title="近期请求" hint="MCP 执行和网络连接的最后已知状态" extra={<button className="link" onClick={()=>go("diagnostics")}>诊断中心 →</button>}>
+    <Panel title={zh?"近期请求":"Recent Requests"} hint={zh?"MCP 执行和网络连接的最后已知状态":"Last known MCP request & transport state"} extra={<button className="link" onClick={()=>go("diagnostics")}>{zh?"诊断中心 →":"Diagnostics →"}</button>}>
       {d.diagnostics.requests.slice(0,7).map(r=><div className="list-row" key={r.requestId}>
-        <span className="round-symbol">⌁</span><div className="grow"><strong>{r.tool||"MCP 请求"}</strong><small>{r.requestId}</small></div>
+        <span className="round-symbol">⌁</span><div className="grow"><strong>{r.tool||(zh?"MCP 请求":"MCP Request")}</strong><small>{r.requestId}</small></div>
         <Badge value={r.classification}/><time>{time(r.lastAt)}</time></div>)}
-      {!d.diagnostics.requests.length&&<Blank>还没有最近的请求记录</Blank>}
+      {!d.diagnostics.requests.length&&<Blank>{zh?"还没有最近的请求记录":"No recent requests recorded"}</Blank>}
     </Panel>
   </div>;
 }
@@ -517,46 +518,48 @@ function Workspaces() {
   </div>;
 }
 function Tasks({d}:{d:Snapshot}) {
+  const zh = activeLocale === "zh";
   const names=new Map(d.nodes.map(x=>[x.id,x.alias]));
   const processes=new Map((d.activeTaskProcesses??[]).map(x=>[x.unit,x]));
   const [showHistory,setShowHistory]=useState(false);
   const visible=showHistory?d.tasks:d.tasks.filter(t=>t.status==="working"||t.status==="input_required");
-  return <div className="stack"><Panel title="持久任务监控" hint="本机任务文件与 systemd 进程分开确认；远程任务仅展示已证实状态">
-    <p><strong>本机活动任务服务：</strong> {d.activeTaskUnits===undefined||d.activeTaskUnits===null?"无法读取":d.activeTaskUnits.length+" 个"}</p>
+  return <div className="stack"><Panel title={zh?"持久任务监控":"Durable Task Monitor"} hint={zh?"本机任务文件与 systemd 进程分开确认；远程任务仅展示已证实状态":"Local task state and systemd units verified separately; remote tasks show verified receipts only"}>
+    <p><strong>{zh?"本机活动任务服务：":"Active local task units:"}</strong> {d.activeTaskUnits===undefined||d.activeTaskUnits===null?(zh?"无法读取":"Unavailable"):`${d.activeTaskUnits.length}`}</p>
     {d.activeTaskUnits?.map(unit=>{const process=processes.get(unit);return <div className="list-row" key={unit}>
       <span className="online-dot"/><code>{unit}</code>
-      <small>{process?.pid? `PID ${process.pid}` : "PID 未确认"} ·
-        {process?.memoryBytes===null||process?.memoryBytes===undefined?"内存未知":`${(process.memoryBytes/1024/1024).toFixed(1)} MiB`} ·
-        {process?.cpuTimeMs===null||process?.cpuTimeMs===undefined?"CPU 未知":`CPU ${process.cpuTimeMs} ms`}</small>
+      <small>{process?.pid? `PID ${process.pid}` : (zh?"PID 未确认":"PID unconfirmed")} ·
+        {process?.memoryBytes===null||process?.memoryBytes===undefined?(zh?"内存未知":"Mem ?"):`${(process.memoryBytes/1024/1024).toFixed(1)} MiB`} ·
+        {process?.cpuTimeMs===null||process?.cpuTimeMs===undefined?(zh?"CPU 未知":"CPU ?"):`CPU ${process.cpuTimeMs} ms`}</small>
     </div>;})}
-    <p>已登记运行中任务 {visible.filter(t=>t.status==="working"||t.status==="input_required").length} 项（以本机任务状态文件为准） ·
-      <button onClick={()=>setShowHistory(v=>!v)}>{showHistory?"隐藏历史任务":"查看全部索引与历史"}</button></p>
-    <div className="table-scroll"><table><thead><tr><th>任务 ID</th><th>执行节点</th><th>状态</th><th>PID / 退出码</th><th>Run ID</th><th>最近输出</th><th>创建时间</th></tr></thead>
+    <p>{zh?"已登记运行中任务":"Active indexed tasks"} {visible.filter(t=>t.status==="working"||t.status==="input_required").length} ·
+      <button onClick={()=>setShowHistory(v=>!v)}>{showHistory?(zh?"隐藏历史任务":"Hide history"):(zh?"查看全部索引与历史":"Show full history")}</button></p>
+    <div className="table-scroll"><table><thead><tr><th>{zh?"任务 ID":"Task ID"}</th><th>{zh?"执行节点":"Node"}</th><th>{zh?"状态":"Status"}</th><th>{zh?"PID / 退出码":"PID / Exit"}</th><th>Run ID</th><th>{zh?"最近输出":"Last Output"}</th><th>{zh?"创建时间":"Created"}</th></tr></thead>
     <tbody>{visible.map(t=><tr key={t.id}><td><code title={t.id}>{t.id.slice(0,23)}…</code></td>
-      <td>{names.get(t.nodeId)??t.nodeId}</td><td>{t.status==="unknown"?"未确认":t.status==="remote_unverified"?"远程待核验":t.status==="stale_unverified"?"心跳过期 / 待核验":t.status}</td>
+      <td>{names.get(t.nodeId)??t.nodeId}</td><td>{t.status==="unknown"?(zh?"未确认":"Unverified"):t.status==="remote_unverified"?(zh?"远程待核验":"Remote unverified"):t.status==="stale_unverified"?(zh?"心跳过期 / 待核验":"Stale / unverified"):t.status}</td>
       <td>{t.childPid??(t.exitCode!==undefined?`exit ${t.exitCode}`:"—")}</td>
       <td><code>{t.runId??"—"}</code></td><td>{time(t.lastActivityAt)}</td><td>{time(t.createdAt)}</td></tr>)}</tbody></table></div>
-    {!visible.length&&<Blank>{showHistory?"暂无任务索引":"没有登记为运行中的任务"}</Blank>}
-    <p className="footnote">任务记录不是进程存活的证据；实际活动进程以上方 systemd 状态为准。远程节点需单独查询。</p>
+    {!visible.length&&<Blank>{showHistory?(zh?"暂无任务索引":"No indexed tasks"):(zh?"没有登记为运行中的任务":"No active running tasks")}</Blank>}
+    <p className="footnote">{zh?"任务记录不是进程存活的证据；实际活动进程以上方 systemd 状态为准。远程节点需单独查询。":"Task records do not prove process liveness; verify live processes via systemd units above."}</p>
   </Panel>
-   <Panel title="执行事件时间线" hint="只读诊断事件，按记录时间倒序；点击 Run ID 可到诊断中心查日志">
+   <Panel title={zh?"执行事件时间线":"Execution Event Timeline"} hint={zh?"只读诊断事件，按记录时间倒序；点击 Run ID 可到诊断中心查日志":"Read-only diagnostic events in reverse chronological order"}>
     {(d.timeline??[]).slice(0,45).map((event,i)=><div className="list-row" key={event.at+"-"+i}>
       <span className="round-symbol">⌁</span><div className="grow">
         <strong>{event.kind}</strong>
-        <small>{event.taskId??event.runId??event.nodeId??"无任务关联"} · {time(event.at)}</small>
+        <small>{event.taskId??event.runId??event.nodeId??(zh?"无任务关联":"No task") } · {time(event.at)}</small>
       </div><small>{event.errorCategory??event.outcome??(event.exitCode!==undefined?`exit ${event.exitCode}`:"—")}</small>
     </div>)}
-    {!d.timeline?.length&&<Blank>暂无带时间戳的执行事件</Blank>}
+    {!d.timeline?.length&&<Blank>{zh?"暂无带时间戳的执行事件":"No timestamped execution events yet"}</Blank>}
    </Panel></div>;
 }
 function Nodes({d}:{d:Snapshot}) {
+  const zh = activeLocale === "zh";
   return <div className="node-grid">{d.nodes.map(n=><article key={n.id} className="node-card">
     <div className="node-top"><span className="round-symbol large">⌘</span><Badge value={n.health}/></div>
-    <h3>{n.alias}</h3><p>{n.kind==="local"?"主服务 / 开发":"远程执行节点"} · {n.os}</p>
-    <dl><div><dt>最近心跳</dt><dd>{time(n.lastSeenAt)}</dd></div>
-      <div><dt>运行版本</dt><dd>{n.version??"未知"}</dd></div>
-      <div><dt>能力契约</dt><dd>{n.contract.matching}/{n.contract.total}</dd></div></dl>
-    {n.contract.missing>0&&<p className="warning">{n.contract.missing} 个本地工具契约未在此节点声明；远程调用仍须逐项校验。</p>}
+    <h3>{n.alias}</h3><p>{n.kind==="local"?(zh?"主服务 / 开发":"Coordinator / Local"):(zh?"远程执行节点":"Remote Peer Node")} · {n.os}</p>
+    <dl><div><dt>{zh?"最近心跳":"Last Heartbeat"}</dt><dd>{time(n.lastSeenAt)}</dd></div>
+      <div><dt>{zh?"运行版本":"Release"}</dt><dd>{n.version??(zh?"未知":"Unknown")}</dd></div>
+      <div><dt>{zh?"能力契约":"Tool Contract"}</dt><dd>{n.contract.matching}/{n.contract.total}</dd></div></dl>
+    {n.contract.missing>0&&<p className="warning">{zh?`${n.contract.missing} 个本地工具契约未在此节点声明；远程调用仍须逐项校验。`:`${n.contract.missing} local tool contracts are not declared on this node.`}</p>}
     <code>{n.id}</code></article>)}</div>;
 }
 function Diagnostics({d}:{d:Snapshot}) {
@@ -968,17 +971,17 @@ function Usage({d}:{d:Snapshot}) {
   </div>;
 }
 function Memory({d}:{d:Snapshot}) {
+  const zh = activeLocale === "zh";
   return <div className="stack"><div className="metrics">
-    <Metric symbol="◇" label="学习记录" value={d.memory.episodes} info="历史执行事件"/>
-    <Metric symbol="✓" label="成功记录" value={d.memory.successful} info="不等于验证过的知识"/>
-    <Metric symbol="☷" label="候选经验" value={d.memory.candidates} info="待审核"/>
-    <Metric symbol="⬡" label="已晋升经验" value={d.memory.promoted} info="需保留证据"/>
-  </div><Panel title="记忆与项目约束" hint="一个执行平台，一份真实来源">
-    <div className="memory-intro"><span className="round-symbol large">◇</span><div><h2>让经验有来源、有验证。</h2>
-      <p>Synrex 复用 AGENTS.md、项目架构约束、LearningStore 和工作流检查点。原始运行日志不等于长期知识；
-      后续将支持提炼、审核、关系浏览和来源追踪，不重复建设另一套记忆服务。</p>
+    <Metric symbol="◇" label={zh?"学习记录":"Episodes"} value={d.memory.episodes} info={zh?"历史执行事件":"Recorded execution events"}/>
+    <Metric symbol="✓" label={zh?"成功记录":"Verified Wins"} value={d.memory.successful} info={zh?"不等于验证过的知识":"Separate from promoted rules"}/>
+    <Metric symbol="☷" label={zh?"候选经验":"Candidates"} value={d.memory.candidates} info={zh?"待审核":"Awaiting review"}/>
+    <Metric symbol="⬡" label={zh?"已晋升经验":"Promoted"} value={d.memory.promoted} info={zh?"需保留证据":"Backed by receipts"}/>
+  </div><Panel title={zh?"记忆与项目约束":"Governance & Learning Evidence"} hint={zh?"一个执行平台，一份真实来源":"One execution plane, one source of truth"}>
+    <div className="memory-intro"><span className="round-symbol large">◇</span><div><h2>{zh?"让经验有来源、有验证。":"Evidence-backed project knowledge."}</h2>
+      <p>{zh?"Synrex 复用 AGENTS.md、项目架构约束、LearningStore 和工作流检查点。原始运行日志不等于长期知识；不重复建设另一套记忆服务。":"Synrex reuses AGENTS.md, versioned architecture intent (.devspace-architecture.json), LearningStore, and workflow checkpoints without manufacturing speculative knowledge graphs."}</p>
       <div className="tags"><span>Architecture</span><span>LearningStore</span><span>Evidence</span><span>Git</span></div></div></div>
-    <p className="footnote">仅展示现有统计数据。不伪造知识关系，也不自动推广未经验证的操作经验。</p>
+    <p className="footnote">{zh?"仅展示现有统计数据。不伪造知识关系，也不自动推广未经验证的操作经验。":"Shows observed counts only. Unverified lessons are never promoted automatically."}</p>
   </Panel></div>;
 }
 type Enrollment = {locked:boolean; acceptingNewConnections:boolean; allowUntilMs?:number};
@@ -1104,6 +1107,7 @@ try{
       <button type="button" className="lang-toggle" onClick={toggleLocale}>{locale==="en"?"中文":"EN"}</button>
       <span className={`online-dot ${stale?"offline-dot":""}`}/> {stale?s.snapshotUnconfirmed:s.snapshotHealthy}
       <button className="refresh" onClick={()=>void refresh(true)}>{loading?s.refreshing:s.refresh}</button>
+      <button type="button" className="refresh mob-logout" onClick={()=>void logout()}>{s.logout}</button>
     </div>
   </header><div className="content"><div className="heading"><p className="eyebrow">SYNREX OPERATIONS / {view.toUpperCase()}</p>
     <h1>{view==="overview"?s.overviewHeading:meta.title}</h1>

@@ -36,6 +36,15 @@ interface CommandConfig {
   nodes: Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
 }
 
+type StreamEvent =
+  | { type: "user_saved"; session: CommandSession; message: CommandMessage }
+  | { type: "step_started"; step: number; maxSteps: number }
+  | { type: "assistant_message"; message: CommandMessage }
+  | { type: "tool_started"; step: number; toolCallId: string; toolName: string; arguments: Record<string, unknown> }
+  | { type: "tool_finished"; step: number; message: CommandMessage }
+  | { type: "done"; result: { session: CommandSession; newMessages: CommandMessage[]; steps: number; stoppedByLimit: boolean } }
+  | { type: "error"; error: string };
+
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     credentials: "same-origin",
@@ -52,30 +61,40 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 const COPY = {
   en: {
     sessionsTitle: "Parallel Sessions",
-    newSession: "+ New Session",
+    sessionsBtn: "Sessions",
+    settingsBtn: "Model & Key",
+    nodesBtn: "Nodes",
+    newSession: "+ New",
     noSessions: "Create a session to plan, dispatch local CLI workers, and inspect verified receipts across all your nodes.",
     deleteSession: "Delete",
     provider: "Provider",
     model: "Model",
     baseUrl: "Base URL (optional)",
-    ollamaPreset: "Use local Ollama",
-    apiKey: "API Key (in-memory only)",
-    apiKeyPlaceholderEnv: "Optional — server env key detected",
-    apiKeyPlaceholderReq: "Paste key (never saved to disk)",
+    ollamaPreset: "Local Ollama",
+    apiKey: "API Key (memory only)",
+    apiKeyPlaceholderEnv: "Optional — server env key ready",
+    apiKeyPlaceholderReq: "Paste API key (never saved to disk)",
     nodeHint: "Preferred Node",
-    autoNode: "Auto (Synrex placement)",
+    autoNode: "Auto (Synrex routing)",
     saveConfig: "Apply",
-    saved: "Updated",
-    emptyThread: "Start a supervisory thread. Ask to inspect a repo, open a worktree, run durable tests, or delegate bounded edits to local Codex/Claude.",
-    promptPlaceholder: "Plan, ask for inspection, or dispatch work across your machines… (Ctrl+Enter to send)",
-    send: "Run Turn →",
-    running: "Executing…",
+    saved: "Saved",
+    emptyThread: "Start a supervisory session. Inspect repos, open isolated worktrees, run durable tasks, or delegate edits to local Codex/Claude.",
+    promptPlaceholder: "Plan, inspect, or dispatch across your machines…",
+    send: "Send →",
+    stop: "■ Stop",
+    runningStep: (step: number, max: number) => `Step ${step}/${max} · Thinking…`,
+    runningTool: (step: number, name: string) => `Step ${step} · Running ${name}…`,
+    cancelled: "Turn cancelled.",
     toolReceipt: "Tool Receipt",
     toolError: "Error",
     toolOk: "OK",
     diffPreview: "Review Diff",
+    inspectLog: "Inspect Log",
+    refreshLog: "Refresh Log",
+    hideLog: "Hide Log",
+    logUnavailable: "Run log unavailable on this host.",
     nodesRail: "Connected Nodes",
-    toolsRail: "Routed Tools",
+    toolsRail: "Tools",
     startersRail: "Quick Starters",
     runtimeUnavailable: "Command Workbench runtime is not mounted on this server instance.",
     envBadgeOn: "Env key ready",
@@ -83,35 +102,45 @@ const COPY = {
     starters: [
       { label: "Inspect repo & run tests", text: "Open my workspace, inspect the repository layout, and run the focused test suite. Report real exit codes and receipts." },
       { label: "Check host & services", text: "Open a host session on the local node, check disk/CPU/service status, and summarize anything needing attention." },
-      { label: "Delegate fix in worktree", text: "Open an isolated Git worktree, inspect the failing tests, plan the minimal fix with me first before editing." },
+      { label: "Plan fix in isolated worktree", text: "Open an isolated Git worktree, inspect the failing tests, and discuss the minimal fix with me before editing." },
     ],
   },
   zh: {
     sessionsTitle: "并行指挥会话",
-    newSession: "+ 新建会话",
+    sessionsBtn: "会话",
+    settingsBtn: "模型与 Key",
+    nodesBtn: "节点与模板",
+    newSession: "+ 新建",
     noSessions: "创建一个会话，即可跨所有节点规划架构、派发本地 CLI 工兵并查看可核验回执。",
     deleteSession: "删除",
     provider: "模型协议",
     model: "模型名",
-    baseUrl: "自定义 Base URL（可选）",
-    ollamaPreset: "填入本机 Ollama",
+    baseUrl: "Base URL（可选）",
+    ollamaPreset: "本机 Ollama",
     apiKey: "API Key（仅内存持有）",
     apiKeyPlaceholderEnv: "可留空（已检测到服务端环境变量 Key）",
     apiKeyPlaceholderReq: "输入 Key（绝不写入磁盘或数据库）",
     nodeHint: "优先节点",
     autoNode: "自动（由 Synrex 路由）",
-    saveConfig: "应用设置",
-    saved: "已更新",
-    emptyThread: "开始督导式会话：让模型先检查仓库、开启隔离 worktree、运行持久测试，或派发本地 Codex/Claude 改代码并回传 Diff。",
-    promptPlaceholder: "输入规划、排障或跨机派发指令…（Ctrl+Enter 发送）",
-    send: "执行回合 →",
-    running: "执行中…",
+    saveConfig: "应用",
+    saved: "已保存",
+    emptyThread: "开始督导式会话：检查仓库、开启隔离 worktree、运行持久任务，或派发本地 Codex/Claude 改代码并回传 Diff。",
+    promptPlaceholder: "输入规划、排障或跨机派发指令…",
+    send: "发送 →",
+    stop: "■ 停止",
+    runningStep: (step: number, max: number) => `第 ${step}/${max} 步 · 模型思考中…`,
+    runningTool: (step: number, name: string) => `第 ${step} 步 · 正在执行 ${name}…`,
+    cancelled: "已手动停止当前回合。",
     toolReceipt: "工具回执",
     toolError: "失败",
     toolOk: "完成",
     diffPreview: "差异审查",
+    inspectLog: "查看运行日志",
+    refreshLog: "刷新日志",
+    hideLog: "收起日志",
+    logUnavailable: "当前主机暂无该运行日志。",
     nodesRail: "已注册节点",
-    toolsRail: "可路由工具",
+    toolsRail: "个工具",
     startersRail: "常用督导模板",
     runtimeUnavailable: "当前服务端实例未挂载 Command Workbench 运行时。",
     envBadgeOn: "环境变量 Key 就绪",
@@ -125,7 +154,7 @@ const COPY = {
 } as const;
 
 function DiffCard({ structured, label }: { structured?: Record<string, unknown>; label: string }) {
-  const card = structured?.card as { payload?: { patch?: string; summary?: string; files?: Array<{ path?: string }> } } | undefined;
+  const card = structured?.card as { payload?: { patch?: string; summary?: string } } | undefined;
   const patch = card?.payload?.patch;
   if (!patch) return null;
   return (
@@ -133,6 +162,74 @@ function DiffCard({ structured, label }: { structured?: Record<string, unknown>;
       <summary>{label}{card?.payload?.summary ? ` · ${card.payload.summary}` : ""}</summary>
       <pre>{patch.slice(0, 8000)}{patch.length > 8000 ? "\n… [preview clipped]" : ""}</pre>
     </details>
+  );
+}
+
+function InlineImages({ structured }: { structured?: Record<string, unknown> }) {
+  const images = structured?.images as Array<{ mimeType: string; data: string }> | undefined;
+  if (!Array.isArray(images) || images.length === 0) return null;
+  return (
+    <div className="wb-images">
+      {images.map((img, idx) => (
+        <img
+          key={idx}
+          src={`data:${img.mimeType};base64,${img.data}`}
+          alt={`Tool image ${idx + 1}`}
+          loading="lazy"
+        />
+      ))}
+    </div>
+  );
+}
+
+function RunLogInspect({
+  runId,
+  labels,
+}: {
+  runId: string;
+  labels: { inspectLog: string; refreshLog: string; hideLog: string; logUnavailable: string };
+}) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErr("");
+    try {
+      const data = await apiJson<{ text: string; size: number }>(`/console/api/run-log/${encodeURIComponent(runId)}`);
+      setText(data.text || "(empty log)");
+    } catch {
+      setErr(labels.logUnavailable);
+    } finally {
+      setLoading(false);
+    }
+  }, [runId, labels.logUnavailable]);
+
+  return (
+    <div className="wb-runlog">
+      <div className="wb-runlog-bar">
+        <code>{runId}</code>
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            const next = !open;
+            setOpen(next);
+            if (next) void load();
+          }}
+        >
+          {open ? labels.hideLog : labels.inspectLog}
+        </button>
+        {open && (
+          <button type="button" className="link" disabled={loading} onClick={() => void load()}>
+            {labels.refreshLog}
+          </button>
+        )}
+      </div>
+      {open && (err ? <p className="form-error">{err}</p> : <pre className="wb-tool-out">{text}</pre>)}
+    </div>
   );
 }
 
@@ -149,8 +246,12 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
   const [apiKey, setApiKey] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [liveStatus, setLiveStatus] = useState("");
   const [error, setError] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
+  const [mobilePanel, setMobilePanel] = useState<"none" | "sessions" | "settings" | "nodes">("none");
+  const [showSettingsDesktop, setShowSettingsDesktop] = useState(true);
+  const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const loadSessions = useCallback(async (selectId?: string) => {
@@ -196,7 +297,9 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length]);
+  }, [messages.length, liveStatus]);
+
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   async function createSession() {
     setError("");
@@ -216,6 +319,7 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
       await loadSessions(created.session.id);
       setActiveId(created.session.id);
       setMessages([]);
+      setMobilePanel("none");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create session");
     }
@@ -262,12 +366,26 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
     }
   }
 
+  function cancelTurn() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setLiveStatus("");
+    setError(t.cancelled);
+  }
+
   async function onSubmit(event?: FormEvent) {
     event?.preventDefault();
     const text = prompt.trim();
     if (!text || busy) return;
     setBusy(true);
     setError("");
+    setLiveStatus(t.runningStep(1, 8));
+    setMobilePanel("none");
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       let targetId = activeId;
       if (!targetId) {
@@ -297,30 +415,113 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
         });
       }
       setPrompt("");
-      const result = await apiJson<{ session: CommandSession; newMessages: CommandMessage[] }>(
-        `/console/api/command/sessions/${targetId}/turns`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            prompt: text,
-            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          }),
-        },
-      );
-      setMessages((prev) => [...prev, ...result.newMessages]);
-      setSessions((prev) => [result.session, ...prev.filter((s) => s.id !== result.session.id)]);
+
+      const response = await fetch(`/console/api/command/sessions/${targetId}/turns/stream`, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({
+          prompt: text,
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const errPayload = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(errPayload.error || `HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const applyEvent = (ev: StreamEvent) => {
+        if (ev.type === "user_saved") {
+          setMessages((prev) => [...prev, ev.message]);
+          setSessions((prev) => [ev.session, ...prev.filter((s) => s.id !== ev.session.id)]);
+        } else if (ev.type === "step_started") {
+          setLiveStatus(t.runningStep(ev.step, ev.maxSteps));
+        } else if (ev.type === "assistant_message") {
+          setMessages((prev) => [...prev, ev.message]);
+        } else if (ev.type === "tool_started") {
+          setLiveStatus(t.runningTool(ev.step, ev.toolName));
+        } else if (ev.type === "tool_finished") {
+          setMessages((prev) => [...prev, ev.message]);
+        } else if (ev.type === "done") {
+          setSessions((prev) => [ev.result.session, ...prev.filter((s) => s.id !== ev.result.session.id)]);
+          setLiveStatus("");
+        } else if (ev.type === "error") {
+          setError(ev.error);
+          setLiveStatus("");
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const chunk = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          for (const line of chunk.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            try {
+              applyEvent(JSON.parse(raw) as StreamEvent);
+            } catch {
+              // Ignore malformed SSE comment/partial line.
+            }
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Turn execution failed");
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : "Turn execution failed");
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);
+      setLiveStatus("");
     }
   }
 
   const hasEnvKey = Boolean(config?.envKeys[provider]);
+  const activeSession = sessions.find((s) => s.id === activeId);
 
   return (
-    <div className="wb-layout">
+    <div className={`wb-layout wb-mobile-${mobilePanel}`}>
+      <div className="wb-mobile-bar">
+        <button
+          type="button"
+          className={`wb-mob-btn ${mobilePanel === "sessions" ? "active" : ""}`}
+          onClick={() => setMobilePanel((p) => (p === "sessions" ? "none" : "sessions"))}
+        >
+          ☰ {t.sessionsBtn} ({sessions.length})
+        </button>
+        <button
+          type="button"
+          className={`wb-mob-btn ${mobilePanel === "settings" ? "active" : ""}`}
+          onClick={() => setMobilePanel((p) => (p === "settings" ? "none" : "settings"))}
+        >
+          ⚙ {t.settingsBtn} {!hasEnvKey && !apiKey.trim() && !baseUrl.includes("127.0.0.1") ? "!" : ""}
+        </button>
+        <button
+          type="button"
+          className={`wb-mob-btn ${mobilePanel === "nodes" ? "active" : ""}`}
+          onClick={() => setMobilePanel((p) => (p === "nodes" ? "none" : "nodes"))}
+        >
+          ⌘ {t.nodesBtn}
+        </button>
+        <button type="button" className="wb-mob-btn wb-mob-new" onClick={() => void createSession()} disabled={busy}>
+          {t.newSession}
+        </button>
+      </div>
+
       <aside className="panel wb-sessions">
         <div className="panel-header">
           <div><h3>{t.sessionsTitle}</h3></div>
@@ -331,7 +532,11 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
         <div className="wb-session-list">
           {sessions.map((item) => (
             <div key={item.id} className={`wb-session-row ${item.id === activeId ? "active" : ""}`}>
-              <button type="button" className="wb-session-pick" onClick={() => setActiveId(item.id)}>
+              <button
+                type="button"
+                className="wb-session-pick"
+                onClick={() => { setActiveId(item.id); setMobilePanel("none"); }}
+              >
                 <strong>{item.title}</strong>
                 <small>{item.provider} · {item.model}</small>
               </button>
@@ -354,7 +559,20 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
         {config && !config.available && (
           <div className="error-banner" role="alert">{t.runtimeUnavailable}</div>
         )}
-        <div className="wb-config">
+        <div className="wb-main-header">
+          <div className="grow">
+            <strong>{activeSession?.title ?? t.sessionsTitle}</strong>
+            <small>{provider} · {model}{nodeHint ? ` · ${nodeHint}` : ""}</small>
+          </div>
+          <button
+            type="button"
+            className="link wb-desktop-settings-toggle"
+            onClick={() => setShowSettingsDesktop((v) => !v)}
+          >
+            {showSettingsDesktop ? "▾ " : "▸ "}{t.settingsBtn}
+          </button>
+        </div>
+        <div className={`wb-config ${showSettingsDesktop ? "desktop-open" : "desktop-closed"}`}>
           <label>
             <span>{t.provider}</span>
             <select
@@ -437,6 +655,7 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
           {!messages.length && <div className="blank"><span>›_</span><p>{t.emptyThread}</p></div>}
           {messages.map((msg) => {
             if (msg.role === "tool") {
+              const runId = typeof msg.structured?.runId === "string" ? msg.structured.runId : undefined;
               return (
                 <article key={msg.id} className={`wb-tool ${msg.toolIsError ? "err" : ""}`}>
                   <div className="wb-tool-head">
@@ -452,7 +671,19 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
                     </details>
                   )}
                   <pre className="wb-tool-out">{msg.content}</pre>
+                  <InlineImages structured={msg.structured} />
                   <DiffCard structured={msg.structured} label={t.diffPreview} />
+                  {runId && (
+                    <RunLogInspect
+                      runId={runId}
+                      labels={{
+                        inspectLog: t.inspectLog,
+                        refreshLog: t.refreshLog,
+                        hideLog: t.hideLog,
+                        logUnavailable: t.logUnavailable,
+                      }}
+                    />
+                  )}
                 </article>
               );
             }
@@ -464,6 +695,11 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
               </article>
             );
           })}
+          {liveStatus && (
+            <div className="wb-live-status" role="status" aria-live="polite">
+              <span className="online-dot" /> {liveStatus}
+            </div>
+          )}
           <div ref={endRef} />
         </div>
 
@@ -471,7 +707,7 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
 
         <form className="wb-composer" onSubmit={(e) => void onSubmit(e)}>
           <textarea
-            rows={3}
+            rows={2}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
@@ -483,9 +719,15 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
             placeholder={t.promptPlaceholder}
             disabled={busy}
           />
-          <button type="submit" className="primary wb-send" disabled={busy || !prompt.trim()}>
-            {busy ? t.running : t.send}
-          </button>
+          {busy ? (
+            <button type="button" className="primary wb-send wb-stop" onClick={cancelTurn}>
+              {t.stop}
+            </button>
+          ) : (
+            <button type="submit" className="primary wb-send" disabled={!prompt.trim()}>
+              {t.send}
+            </button>
+          )}
         </form>
       </section>
 
@@ -516,7 +758,7 @@ export function CommandWorkbench({ locale }: { locale: ConsoleLocale }) {
               key={starter.label}
               type="button"
               className="pick"
-              onClick={() => setPrompt(starter.text)}
+              onClick={() => { setPrompt(starter.text); setMobilePanel("none"); }}
               disabled={busy}
             >
               <div className="grow">

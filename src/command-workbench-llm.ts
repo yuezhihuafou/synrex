@@ -13,6 +13,15 @@ export interface CommandToolExecutor {
   call(name: string, input: Record<string, unknown>, meta?: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
+export type CommandStreamEvent =
+  | { type: "user_saved"; session: CommandSession; message: CommandMessage }
+  | { type: "step_started"; step: number; maxSteps: number }
+  | { type: "assistant_message"; message: CommandMessage }
+  | { type: "tool_started"; step: number; toolCallId: string; toolName: string; arguments: Record<string, unknown> }
+  | { type: "tool_finished"; step: number; message: CommandMessage }
+  | { type: "done"; result: CommandTurnResult }
+  | { type: "error"; error: string };
+
 export interface CommandTurnInput {
   session: CommandSession;
   prompt: string;
@@ -23,6 +32,7 @@ export interface CommandTurnInput {
   store: CommandWorkbenchStore;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  onEvent?: (event: CommandStreamEvent) => void;
 }
 
 export interface CommandTurnResult {
@@ -38,6 +48,8 @@ interface ProviderTurnResponse {
 }
 
 const MAX_TOOL_OUTPUT_CHARS = 14_000;
+const MAX_INLINE_IMAGES = 3;
+const MAX_INLINE_IMAGE_BASE64_CHARS = 350_000;
 const DEFAULT_MAX_STEPS = 8;
 const HARD_MAX_STEPS = 12;
 
@@ -87,7 +99,7 @@ function isLoopbackUrl(url: string): boolean {
   }
 }
 
-function redactKey(message: string, apiKey?: string): string {
+export function redactKey(message: string, apiKey?: string): string {
   if (!apiKey || apiKey.length < 6) return message;
   return message.split(apiKey).join("[REDACTED]");
 }
@@ -108,6 +120,21 @@ function extractToolText(result: Record<string, unknown>): string {
   return `${combined.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n... [truncated for model context]`;
 }
 
+function extractInlineImages(result: Record<string, unknown>): Array<{ mimeType: string; data: string }> {
+  if (!Array.isArray(result.content)) return [];
+  const images: Array<{ mimeType: string; data: string }> = [];
+  for (const block of result.content) {
+    if (images.length >= MAX_INLINE_IMAGES) break;
+    if (!block || typeof block !== "object") continue;
+    const item = block as { type?: unknown; mimeType?: unknown; data?: unknown };
+    if (item.type !== "image" || typeof item.mimeType !== "string" || typeof item.data !== "string") continue;
+    if (!/^image\/(?:jpeg|png|webp)$/i.test(item.mimeType)) continue;
+    if (item.data.length === 0 || item.data.length > MAX_INLINE_IMAGE_BASE64_CHARS) continue;
+    images.push({ mimeType: item.mimeType.toLowerCase(), data: item.data });
+  }
+  return images;
+}
+
 function compactStructuredReceipt(result: Record<string, unknown>): Record<string, unknown> | undefined {
   const structured = result.structuredContent;
   const meta = result._meta as Record<string, unknown> | undefined;
@@ -121,6 +148,10 @@ function compactStructuredReceipt(result: Record<string, unknown>): Record<strin
   const card = meta?.card as Record<string, unknown> | undefined;
   if (card && typeof card === "object") {
     receipt.card = card;
+  }
+  const images = extractInlineImages(result);
+  if (images.length > 0) {
+    receipt.images = images;
   }
   return Object.keys(receipt).length > 0 ? receipt : undefined;
 }
@@ -451,12 +482,15 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
     content: prompt,
   });
   newMessages.push(userMessage);
+  input.onEvent?.({ type: "user_saved", session, message: userMessage });
   const history = [...existing, userMessage];
 
   let steps = 0;
   let stoppedByLimit = false;
   while (steps < maxSteps) {
+    if (input.signal?.aborted) throw new Error("Turn cancelled by operator.");
     steps += 1;
+    input.onEvent?.({ type: "step_started", step: steps, maxSteps });
     const turn = input.session.provider === "anthropic"
       ? await callAnthropic(baseUrl, apiKey, session.model, systemPrompt, history, tools, fetchImpl, input.signal)
       : input.session.provider === "gemini"
@@ -471,10 +505,19 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
     });
     newMessages.push(assistantMessage);
     history.push(assistantMessage);
+    input.onEvent?.({ type: "assistant_message", message: assistantMessage });
 
     if (turn.toolCalls.length === 0) break;
 
     for (const call of turn.toolCalls) {
+      if (input.signal?.aborted) throw new Error("Turn cancelled by operator.");
+      input.onEvent?.({
+        type: "tool_started",
+        step: steps,
+        toolCallId: call.id,
+        toolName: call.name,
+        arguments: call.arguments,
+      });
       let content = "";
       let isError = false;
       let structured: Record<string, unknown> | undefined;
@@ -502,6 +545,7 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
       });
       newMessages.push(toolMessage);
       history.push(toolMessage);
+      input.onEvent?.({ type: "tool_finished", step: steps, message: toolMessage });
     }
 
     if (steps === maxSteps) {
@@ -513,9 +557,12 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
       });
       newMessages.push(limitMessage);
       history.push(limitMessage);
+      input.onEvent?.({ type: "assistant_message", message: limitMessage });
     }
   }
 
   const latest = input.store.getSession(session.id) ?? session;
-  return { session: latest, newMessages, steps, stoppedByLimit };
+  const finalResult: CommandTurnResult = { session: latest, newMessages, steps, stoppedByLimit };
+  input.onEvent?.({ type: "done", result: finalResult });
+  return finalResult;
 }
