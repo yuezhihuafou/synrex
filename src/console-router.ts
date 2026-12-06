@@ -12,6 +12,32 @@ import { readOtelFileTail } from "./otel-file-reader.js";
 import { readArchivedTrace, readGatewayArchivedTrace, searchArchive, searchGatewayArchive, historyStats } from "./observability-history.js";
 import { assignConversationLabel, readConversationLabels } from "./conversation-labels.js";
 import { getOAuthEnrollmentStatus, lockOAuthEnrollment, openOAuthEnrollmentWindow } from "./oauth-enrollment.js";
+import {
+  CommandWorkbenchStore,
+  defaultModelForProvider,
+  isCommandProvider,
+} from "./command-workbench-store.js";
+import {
+  envProviderAvailability,
+  runCommandTurn,
+  validateProviderBaseUrl,
+  type CommandToolExecutor,
+} from "./command-workbench-llm.js";
+
+export interface CommandWorkbenchRuntime {
+  executor: CommandToolExecutor;
+  listNodes?: () => Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
+  systemInstructions?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export interface SynrexConsoleOptions {
+  commandRuntime?: CommandWorkbenchRuntime;
+}
+
+export interface SynrexConsoleHandle {
+  close(): void;
+}
 
 const COOKIE_NAME = "rev_console";
 const SESSION_SECONDS = 8 * 60 * 60;
@@ -66,7 +92,7 @@ function serveConsoleHtml(config: ServerConfig): string {
   }
   const css = (entry.css ?? []).map((file) => `<link rel="stylesheet" href="${base}/${file}">`).join("\n");
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synrex Console</title>${css}
 <script type="module" crossorigin src="${base}/${entry.file}"></script>
@@ -74,12 +100,20 @@ function serveConsoleHtml(config: ServerConfig): string {
 }
 
 /**
- * Separate browser session from MCP OAuth. No arbitrary command execution;
- * explicitly scoped owner actions only. This console has no access to model host
- * cookies or the OAuth bearer token.
+ * Separate browser session from MCP OAuth. Explicitly scoped owner actions and
+ * optional BYO-API Command Workbench routed through Synrex's authorized ToolInvoker.
  */
-export function registerSynrexConsole(app: Express, config: ServerConfig): void {
+export function registerSynrexConsole(
+  app: Express,
+  config: ServerConfig,
+  options: SynrexConsoleOptions = {},
+): SynrexConsoleHandle {
   const attempts = new Map<string, { count: number; until: number }>();
+  let workbenchStore: CommandWorkbenchStore | undefined;
+  const getWorkbenchStore = (): CommandWorkbenchStore => {
+    workbenchStore ??= new CommandWorkbenchStore(config.stateDir);
+    return workbenchStore;
+  };
   const expectedOrigin = new URL(config.publicBaseUrl).origin;
   const https = expectedOrigin.startsWith("https:");
   const sessionCookieOptions = {
@@ -339,4 +373,164 @@ export function registerSynrexConsole(app: Express, config: ServerConfig): void 
       res.status(400).json({error:"Invalid label"});
     }
   });
+
+  // Built-in BYO-API Multi-Session Command Workbench (owner-authenticated + CSRF-checked).
+  const sessionIdPattern = /^cmd_[a-f0-9]{16}$/;
+  app.get("/console/api/command/config", auth, (_req, res) => {
+    const runtime = options.commandRuntime;
+    const tools = runtime ? runtime.executor.toolDefinitions().map((tool) => ({
+      name: tool.name,
+      description: tool.description.slice(0, 220),
+    })) : [];
+    const nodes = runtime?.listNodes?.() ?? [];
+    res.json({
+      available: Boolean(runtime),
+      envKeys: envProviderAvailability(),
+      defaultModels: {
+        openai: defaultModelForProvider("openai"),
+        anthropic: defaultModelForProvider("anthropic"),
+        gemini: defaultModelForProvider("gemini"),
+      },
+      tools,
+      nodes,
+    });
+  });
+
+  app.get("/console/api/command/sessions", auth, (_req, res) => {
+    try {
+      res.json({ sessions: getWorkbenchStore().listSessions() });
+    } catch {
+      res.status(503).json({ error: "Command workbench store unavailable" });
+    }
+  });
+
+  app.post("/console/api/command/sessions", auth, express.json({ limit: "8kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    try {
+      const body = req.body ?? {};
+      const provider = body.provider !== undefined ? body.provider : "openai";
+      if (!isCommandProvider(provider)) {
+        res.status(400).json({ error: "Unsupported provider. Use openai, anthropic, or gemini." });
+        return;
+      }
+      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+        validateProviderBaseUrl(provider, body.baseUrl);
+      }
+      const session = getWorkbenchStore().createSession({
+        title: typeof body.title === "string" ? body.title : undefined,
+        provider,
+        model: typeof body.model === "string" ? body.model : undefined,
+        baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+        nodeHint: typeof body.nodeHint === "string" ? body.nodeHint : undefined,
+        workspaceHint: typeof body.workspaceHint === "string" ? body.workspaceHint : undefined,
+      });
+      res.status(201).json({ session });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Invalid session parameters" });
+    }
+  });
+
+  app.get("/console/api/command/sessions/:id", auth, (req, res) => {
+    const id = String(req.params.id ?? "");
+    if (!sessionIdPattern.test(id)) { res.status(400).json({ error: "Invalid session ID" }); return; }
+    try {
+      const store = getWorkbenchStore();
+      const session = store.getSession(id);
+      if (!session) { res.status(404).json({ error: "Session not found" }); return; }
+      res.json({ session, messages: store.listMessages(id) });
+    } catch {
+      res.status(503).json({ error: "Command workbench store unavailable" });
+    }
+  });
+
+  app.patch("/console/api/command/sessions/:id", auth, express.json({ limit: "8kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!sessionIdPattern.test(id)) { res.status(400).json({ error: "Invalid session ID" }); return; }
+    try {
+      const store = getWorkbenchStore();
+      const existing = store.getSession(id);
+      if (!existing) { res.status(404).json({ error: "Session not found" }); return; }
+      const body = req.body ?? {};
+      const nextProvider = body.provider !== undefined ? body.provider : existing.provider;
+      if (!isCommandProvider(nextProvider)) {
+        res.status(400).json({ error: "Unsupported provider" });
+        return;
+      }
+      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+        validateProviderBaseUrl(nextProvider, body.baseUrl);
+      }
+      const session = store.updateSession(id, {
+        title: typeof body.title === "string" ? body.title : undefined,
+        provider: nextProvider,
+        model: typeof body.model === "string" ? body.model : undefined,
+        baseUrl: body.baseUrl === null ? null : typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+        nodeHint: body.nodeHint === null ? null : typeof body.nodeHint === "string" ? body.nodeHint : undefined,
+        workspaceHint: body.workspaceHint === null ? null : typeof body.workspaceHint === "string" ? body.workspaceHint : undefined,
+      });
+      res.json({ session });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Invalid update" });
+    }
+  });
+
+  app.delete("/console/api/command/sessions/:id", auth, (req, res) => {
+    if (req.header("origin") !== expectedOrigin) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!sessionIdPattern.test(id)) { res.status(400).json({ error: "Invalid session ID" }); return; }
+    try {
+      const deleted = getWorkbenchStore().deleteSession(id);
+      if (!deleted) { res.status(404).json({ error: "Session not found" }); return; }
+      res.json({ deleted: true });
+    } catch {
+      res.status(503).json({ error: "Command workbench store unavailable" });
+    }
+  });
+
+  app.post("/console/api/command/sessions/:id/turns", auth, express.json({ limit: "64kb" }), async (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!sessionIdPattern.test(id)) { res.status(400).json({ error: "Invalid session ID" }); return; }
+    const runtime = options.commandRuntime;
+    if (!runtime) {
+      res.status(503).json({ error: "Command Workbench runtime is unavailable on this server instance." });
+      return;
+    }
+    const store = getWorkbenchStore();
+    const session = store.getSession(id);
+    if (!session) { res.status(404).json({ error: "Session not found" }); return; }
+    const body = req.body ?? {};
+    const prompt = typeof body.prompt === "string" ? body.prompt : "";
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
+    const maxSteps = typeof body.maxSteps === "number" ? body.maxSteps : undefined;
+    const controller = new AbortController();
+    req.on("close", () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    try {
+      const result = await runCommandTurn({
+        session,
+        prompt,
+        apiKey,
+        maxSteps,
+        systemInstructions: runtime.systemInstructions ?? "",
+        executor: runtime.executor,
+        store,
+        fetchImpl: runtime.fetchImpl,
+        signal: controller.signal,
+      });
+      res.json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Command turn failed";
+      const status = /Missing API key|Prompt must not be empty|Invalid provider/i.test(message) ? 400 : 502;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  return {
+    close() {
+      workbenchStore?.close();
+      workbenchStore = undefined;
+    },
+  };
 }

@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import * as z from "zod/v4";
+import { CommandWorkbenchStore } from "./command-workbench-store.js";
+import { runCommandTurn, validateProviderBaseUrl } from "./command-workbench-llm.js";
+import { ToolInvoker } from "./tool-invoker.js";
+
+function makeInvoker() {
+  const invoker = new ToolInvoker();
+  const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+  (invoker.registrationTarget.registerTool as unknown as (
+    name: string,
+    def: Record<string, unknown>,
+    handler: (input: Record<string, unknown>) => unknown,
+  ) => void)(
+    "show_changes",
+    {
+      description: "Return aggregate review diff",
+      inputSchema: { workspaceId: z.string() },
+    },
+    async (input) => {
+      calls.push({ name: "show_changes", input });
+      return {
+        content: [{ type: "text", text: "1 file changed" }],
+        structuredContent: { workspaceId: input.workspaceId, summary: "1 file changed" },
+        _meta: { card: { payload: { patch: "+hello world\n", summary: "1 file changed" } } },
+      };
+    },
+  );
+  return { invoker, calls };
+}
+
+test("validateProviderBaseUrl enforces HTTPS or loopback HTTP and rejects embedded credentials", () => {
+  assert.equal(validateProviderBaseUrl("openai", "http://127.0.0.1:11434/v1"), "http://127.0.0.1:11434/v1");
+  assert.equal(validateProviderBaseUrl("anthropic", "https://api.anthropic.com/"), "https://api.anthropic.com");
+  assert.throws(() => validateProviderBaseUrl("openai", "http://example.com/v1"), /must use HTTPS/);
+  assert.throws(() => validateProviderBaseUrl("openai", "https://user:pass@api.openai.com/v1"), /must not embed credentials/);
+});
+
+test("runCommandTurn executes OpenAI-compatible tool loop and preserves diff receipts", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "synrex-cmd-openai-"));
+  const store = new CommandWorkbenchStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+
+  const { invoker, calls } = makeInvoker();
+  assert.equal(invoker.toolDefinitions()[0]?.name, "show_changes");
+  assert.equal(invoker.toolDefinitions()[0]?.inputSchema.type, "object");
+
+  const session = store.createSession({ provider: "openai", model: "qwen2.5-coder", baseUrl: "http://127.0.0.1:11434/v1" });
+  let step = 0;
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    step += 1;
+    const req = JSON.parse(String(init?.body)) as { tools?: unknown[]; messages?: unknown[] };
+    assert.ok(Array.isArray(req.tools) && req.tools.length === 1);
+    if (step === 1) {
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: "",
+            tool_calls: [{ id: "tc_1", type: "function", function: { name: "show_changes", arguments: "{\"workspaceId\":\"ws_abc\"}" } }],
+          },
+        }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Reviewed diff: 1 file changed." } }],
+    }), { status: 200 });
+  };
+
+  const result = await runCommandTurn({
+    session,
+    prompt: "Review workspace changes",
+    systemInstructions: "Verify real diffs.",
+    executor: invoker,
+    store,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(result.steps, 2);
+  assert.equal(result.stoppedByLimit, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.input.workspaceId, "ws_abc");
+  assert.equal(result.session.title, "Review workspace changes");
+  const toolMsg = result.newMessages.find((m) => m.role === "tool");
+  assert.equal((toolMsg?.structured?.card as { payload?: { patch?: string } })?.payload?.patch, "+hello world\n");
+  assert.equal(result.newMessages.at(-1)?.content, "Reviewed diff: 1 file changed.");
+});
+
+test("runCommandTurn supports Anthropic and Gemini tool protocols and redacts API keys on error", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "synrex-cmd-multi-"));
+  const store = new CommandWorkbenchStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const { invoker } = makeInvoker();
+
+  const claude = store.createSession({ provider: "anthropic", model: "claude-sonnet-4-5" });
+  let claudeStep = 0;
+  const claudeResult = await runCommandTurn({
+    session: claude,
+    prompt: "Check diff",
+    apiKey: "sk-ant-secret-999",
+    systemInstructions: "",
+    executor: invoker,
+    store,
+    fetchImpl: async () => {
+      claudeStep += 1;
+      if (claudeStep === 1) {
+        return new Response(JSON.stringify({
+          content: [{ type: "tool_use", id: "toolu_1", name: "show_changes", input: { workspaceId: "ws_c" } }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        content: [{ type: "text", text: "Claude verified diff." }],
+      }), { status: 200 });
+    },
+  });
+  assert.equal(claudeResult.newMessages.at(-1)?.content, "Claude verified diff.");
+
+  const gemini = store.createSession({ provider: "gemini", model: "gemini-2.5-pro" });
+  let geminiStep = 0;
+  const geminiResult = await runCommandTurn({
+    session: gemini,
+    prompt: "Inspect diff",
+    apiKey: "gem-secret-888",
+    systemInstructions: "",
+    executor: invoker,
+    store,
+    fetchImpl: async () => {
+      geminiStep += 1;
+      if (geminiStep === 1) {
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ functionCall: { name: "show_changes", args: { workspaceId: "ws_g" } } }] } }],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "Gemini verified diff." }] } }],
+      }), { status: 200 });
+    },
+  });
+  assert.equal(geminiResult.newMessages.at(-1)?.content, "Gemini verified diff.");
+
+  await assert.rejects(
+    async () => runCommandTurn({
+      session: gemini,
+      prompt: "Trigger error",
+      apiKey: "super-secret-token-xyz",
+      systemInstructions: "",
+      executor: invoker,
+      store,
+      fetchImpl: async () => new Response("Rejected key super-secret-token-xyz", { status: 401 }),
+    }),
+    (error: Error) => {
+      assert.doesNotMatch(error.message, /super-secret-token-xyz/);
+      assert.match(error.message, /\[REDACTED\]/);
+      return true;
+    },
+  );
+});

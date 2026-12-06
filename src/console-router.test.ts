@@ -14,6 +14,8 @@ import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { readConsoleSnapshot } from "./console-snapshot.js";
 import { CodingWorkflowStore } from "./coding-workflows.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
+import { ToolInvoker } from "./tool-invoker.js";
+import * as z from "zod/v4";
 
 test("OAuth enrollment Console actions are owner-only, same-origin and bounded", async t => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-enrollment-"));
@@ -188,4 +190,99 @@ test("owner-only HTTP snapshot exposes usage while unauthenticated clients are r
   assert.equal((await fetch(endpoint,{headers:{cookie:`rev_console=${createConsoleSession(ownerToken)}`}})).status,503);
   await rm(snapshotFile);
   assert.equal((await fetch(endpoint,{headers:{cookie:`rev_console=${createConsoleSession(ownerToken)}`}})).status,503);
+});
+
+test("Command Workbench HTTP endpoints enforce owner auth, CSRF, and execute routed ToolInvoker turns", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-command-"));
+  const invoker = new ToolInvoker();
+  const invoked: Array<Record<string, unknown>> = [];
+  (invoker.registrationTarget.registerTool as unknown as (
+    name: string,
+    def: Record<string, unknown>,
+    handler: (input: Record<string, unknown>) => unknown,
+  ) => void)(
+    "open_host",
+    { description: "Open host session", inputSchema: { node: z.string().optional() } },
+    async (input) => {
+      invoked.push(input);
+      return { content: [{ type: "text", text: "Host ready" }], structuredContent: { workspaceId: "ws_host_1", node: input.node ?? "local" } };
+    },
+  );
+  let turnCalls = 0;
+  const app = express();
+  const ownerToken = "workbench-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, oauth: { ownerToken } } as ServerConfig, {
+    commandRuntime: {
+      executor: invoker,
+      listNodes: () => [{ id: "node_local", alias: "workstation", kind: "local", health: "online", os: "linux" }],
+      systemInstructions: "Test instructions",
+      fetchImpl: async () => {
+        turnCalls += 1;
+        if (turnCalls === 1) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: "",
+                tool_calls: [{ id: "call_h1", type: "function", function: { name: "open_host", arguments: "{\"node\":\"workstation\"}" } }],
+              },
+            }],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: "Host session ws_host_1 is online." } }],
+        }), { status: 200 });
+      },
+    },
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/command`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/config`)).status, 401);
+  const cfg = await (await fetch(`${base}/config`, { headers: { cookie } })).json() as {
+    available: boolean; tools: Array<{ name: string }>; nodes: Array<{ alias?: string }>;
+  };
+  assert.equal(cfg.available, true);
+  assert.equal(cfg.tools[0]?.name, "open_host");
+  assert.equal(cfg.nodes[0]?.alias, "workstation");
+
+  assert.equal((await fetch(`${base}/sessions`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai" }),
+  })).status, 403);
+
+  const created = await (await fetch(`${base}/sessions`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", model: "gpt-4.1", baseUrl: "http://127.0.0.1:11434/v1" }),
+  })).json() as { session: { id: string } };
+  assert.match(created.session.id, /^cmd_[a-f0-9]{16}$/);
+
+  const turnResp = await fetch(`${base}/sessions/${created.session.id}/turns`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Check workstation health" }),
+  });
+  assert.equal(turnResp.status, 200);
+  const turn = await turnResp.json() as { steps: number; newMessages: Array<{ role: string; content: string }> };
+  assert.equal(turn.steps, 2);
+  assert.equal(invoked[0]?.node, "workstation");
+  assert.equal(turn.newMessages.at(-1)?.content, "Host session ws_host_1 is online.");
+
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}`, {
+    method: "DELETE",
+    headers: { cookie, origin: "https://evil.example.test" },
+  })).status, 403);
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}`, {
+    method: "DELETE",
+    headers: { cookie, origin },
+  })).status, 200);
 });

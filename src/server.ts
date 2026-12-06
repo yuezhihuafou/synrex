@@ -1501,8 +1501,30 @@ export function createServer(
     app.set("trust proxy", "loopback");
   }
 
-
-    registerSynrexConsole(app, config);
+  const commandInvoker = new ToolInvoker();
+  const commandTarget = nodeRouter
+    ? withMultiNodeRouting(commandInvoker.registrationTarget, {
+        router: nodeRouter,
+        store: controlPlaneStore,
+        localNodeId: localNode.id,
+        placementRules: config.cluster.placementRules,
+        projectBindings: config.cluster.projectBindings,
+      })
+    : commandInvoker.registrationTarget;
+  bindModernMcpSurface(commandTarget);
+  const consoleHandle = registerSynrexConsole(app, config, {
+    commandRuntime: {
+      executor: commandInvoker,
+      listNodes: () => controlPlaneStore.listNodes().map((node) => ({
+        id: node.id,
+        alias: node.alias,
+        kind: node.kind,
+        health: node.health,
+        os: node.platform.os,
+      })),
+      systemInstructions: serverInstructions(config, modernToolSurface),
+    },
+  });
 
   app.use(
     mcpAuthRouter({
@@ -1645,6 +1667,7 @@ export function createServer(
         await processSessions.shutdown();
         await semantic.close();
         controlPlaneStore.close();
+        consoleHandle.close();
         usageRecorder.close();
         oauthProvider.close();
         workspaceStore.close?.();

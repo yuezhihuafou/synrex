@@ -2,11 +2,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://github.com/yuezhihuafou/synrex/releases)](https://github.com/yuezhihuafou/synrex/releases)
 
-# Synrex — Self-Hosted Execution & Agent Control Plane for AI
+# Synrex — Personal Multi-Host Execution Mesh & BYO-API Workbench
 
-**Decouple reasoning from execution. Run, supervise, and verify engineering work across all your machines from any MCP-capable AI client.**
+**Connect any AI to all your machines. One lightweight self-hosted execution mesh (zero Kubernetes) for durable jobs, isolated Git worktrees, local coding CLIs (Codex / Claude / OpenCode / Pi), remote MCP mounts, and a built-in BYO-API Command Workbench.**
 
-**[Website](https://yuezhihuafou.github.io/synrex/)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
+**[Website](https://yuezhihuafou.github.io/synrex/)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 
 ---
 
@@ -75,9 +75,10 @@ flowchart LR
 - Mount up to 16 local `stdio` or Streamable HTTP MCP servers per execution node (e.g., headless multi-agent `agent-desktop`, databases, internal tools).
 - Synrex routes `mcp_mount` calls to the node that owns the active `workspaceId`, turning your personal mesh into a secure, owner-configured remote MCP gateway.
 
-### 6. Architecture Governance & Standalone Web Console
+### 6. Built-In BYO-API Command Workbench & Standalone Web Console
+- **Zero web-chat lock-in (`Command` tab)**: open parallel supervisory sessions right inside the owner Web Console using your own **OpenAI / OpenAI-compatible (Ollama, vLLM, DeepSeek, OpenRouter), Anthropic Claude, or Google Gemini** API keys — wired directly into Synrex's in-process `MultiNodeRouter` and `ToolInvoker` with inline tool receipts and `show_changes` diff previews.
 - **Deterministic architecture checks** (`.devspace-architecture.json`): compare observed module dependencies against versioned architecture intent, backed by optional Serena/LSP semantic navigation.
-- **Standalone Web Console**: works even when no AI session is open — inspect live `systemd` task units, node health, contract compatibility, worktree retention, MCP token/throughput telemetry, OAuth enrollment, and causal traces.
+- **Standalone observability**: inspect live `systemd` task units, node health, contract compatibility, worktree retention, MCP token/throughput telemetry, OAuth enrollment, and causal traces even when no chat session is active.
 
 ---
 
@@ -86,7 +87,9 @@ flowchart LR
 | Tool / Approach | Best For | Where Synrex Fits Differently |
 | :--- | :--- | :--- |
 | **Claude Code / Codex CLI / Gemini CLI** | Fast, zero-setup coding in a local terminal on a single machine | Synrex is **not** a replacement for local CLIs — it sits **above** them to orchestrate multiple machines, run durable `systemd` jobs, isolate concurrent workstreams, and connect any cloud/desktop AI client |
-| **OpenClaw / Autonomous Agent Runtimes** | Always-on autonomous personal assistants running their own API-billed agent loop via IM channels | Synrex is **model-led & engineering-first**: no hidden replacement reasoning loop, strong Git worktree/diff/architecture guardrails, and explicit failure receipts |
+| **Paperclip / OpenAI Symphony / Composio `agent-orchestrator`** | Ticket-driven autonomous PR factories (Linear/Jira → bot queues → PRs) | Synrex is built for **interactive human-in-the-loop supervision across real machines** (Linux + GPU + Windows + lab hardware), not blind ticket factories |
+| **Coder** | Enterprise Terraform/Kubernetes cloud dev environments | Synrex is a **single lightweight Node.js binary** for your real personal machines — zero Kubernetes, zero Terraform |
+| **OpenClaw / Autonomous Agent Runtimes** | Always-on autonomous personal assistants running their own API-billed agent loop via IM channels | Synrex is **engineering-first**: isolated Git worktrees, `show_changes` diff cards, architecture guardrails, and fail-closed non-idempotent task receipts |
 | **Plain MCP Shell / Single-Host MCP Gateways** | Exposing quick local tools on one machine | Synrex adds **multi-node sticky routing**, durable crash-proof processes, compact log retrieval, local subagent orchestration, and an independent observability Console |
 | **Upstream `Waishnav/devspace`** | Minimal, lightweight single-host MCP coding bridge | Synrex preserves MIT attribution and compatible `devspace` CLI aliases while extending into multi-node routing, durable tasks, `mcp_mount`, Gemini support, governance, and Console |
 
@@ -101,6 +104,13 @@ flowchart LR
 - **Node.js** `>=22.19 <27`
 - **pnpm** `11.25.0` (when building from source)
 - **Git** and a Bash-compatible shell (`ffmpeg` optional for media/image inspection)
+
+### Try in 60 Seconds with Docker (Zero Risk Sandbox)
+
+```bash
+docker compose -f docker-compose.demo.yml up --build
+# Open http://127.0.0.1:7676/console (default demo password: synrex-demo-local)
+```
 
 ### Install from Source (Development)
 

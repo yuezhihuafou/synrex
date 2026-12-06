@@ -3,8 +3,9 @@
 Welcome to the Synrex documentation. Guides are grouped by audience so new users can get started quickly without digging through internal release history.
 
 ## Getting Started
-- **[Quickstart](TRY_SYNREX.md)** — Try Synrex on a disposable repository in minutes.
-- **[Setup Guide](setup.md)** — Full configuration for ChatGPT, Gemini, Claude, and OAuth endpoints.
+- **[Quickstart](TRY_SYNREX.md)** — Try Synrex on a disposable repository or Docker sandbox in minutes.
+- **[Connecting AI Clients](CLIENTS.md)** — Built-in BYO-API Command Workbench, Open WebUI, LibreChat, Claude Desktop, ChatGPT, and Gemini setup recipes.
+- **[Setup Guide](setup.md)** — Full configuration for MCP endpoints and OAuth.
 - **[Configuration Reference](configuration.md)** — Allowed roots, tool surfaces, retention, and node settings.
 - **[Gotchas & FAQ](gotchas.md)** — Common pitfalls and environment tips.
 

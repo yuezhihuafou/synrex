@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { createRoot } from "react-dom/client";
 import { analyzeBrowserTransport } from "../browser-transport-analysis.js";
 import { LegacyDiagnostics } from "./console-legacy-diagnostics.js";
+import { CommandWorkbench } from "./command-workbench.js";
+import { consoleStrings, loadConsoleLocale, saveConsoleLocale, type ConsoleLocale } from "./console-i18n.js";
 import "./console-app.css";
 
-type View = "overview" | "usage" | "workflows" | "workspaces" | "tasks" | "nodes" | "diagnostics" | "correlation" | "resources" | "memory" | "enrollment";
+type View = "command" | "overview" | "usage" | "workflows" | "workspaces" | "tasks" | "nodes" | "diagnostics" | "correlation" | "resources" | "memory" | "enrollment";
 type Usage = {generatedAt?:string;status?:string;requests?:number;completed?:number;failed?:number;toolCalls?:number;
   mcpWire?:{inputBytes:number;outputBytes:number;observedInputRequests:number;observedOutputRequests:number};
   duration?:{observedRequests:number;meanMs:number|null};
@@ -108,39 +110,34 @@ type Snapshot = {
     collectorHealth: { refusedLogs?:number; refusedMetrics?:number; exporterFailed?:number; at?:string };
 metrics: Array<{ts:string;name:string;value:number;nodeId?:string;processPid?:number;processName?:string}> };
 };
-const menus: Array<{ id: View; title: string; symbol: string; caption: string }> = [
-  { id: "overview", title: "总览", symbol: "▦", caption: "系统状态" },
-  { id: "usage", title: "用量与产出", symbol: "▤", caption: "MCP 用量与 Git 产出" },
-  { id: "workflows", title: "工作流", symbol: "☷", caption: "任务与检查点" },
-  { id: "workspaces", title: "工作树", symbol: "▣", caption: "占用、保护与回收" },
-  { id: "tasks", title: "执行索引", symbol: ">_", caption: "持久任务位置" },
-  { id: "nodes", title: "主机节点", symbol: "⌘", caption: "版本与契约" },
-  { id: "diagnostics", title: "诊断中心", symbol: "⌁", caption: "MCP 时间线" },
-  { id: "correlation", title: "关联排障", symbol: "⌁", caption: "浏览器与 MCP 因果关系" },
-  { id: "resources", title: "资源与网络", symbol: "▥", caption: "进程 / CPU / 网络" },
-  { id: "memory", title: "记忆与治理", symbol: "◇", caption: "学习证据" },
-  { id: "enrollment", title: "连接授权", symbol: "♙", caption: "OAuth 新客户端注册" },
+const menuDefs: Array<{ id: View; symbol: string }> = [
+  { id: "command", symbol: "›_" },
+  { id: "overview", symbol: "▦" },
+  { id: "usage", symbol: "▤" },
+  { id: "workflows", symbol: "☷" },
+  { id: "workspaces", symbol: "▣" },
+  { id: "tasks", symbol: ">_" },
+  { id: "nodes", symbol: "⌘" },
+  { id: "diagnostics", symbol: "⌁" },
+  { id: "correlation", symbol: "⌁" },
+  { id: "resources", symbol: "▥" },
+  { id: "memory", symbol: "◇" },
+  { id: "enrollment", symbol: "♙" },
 ];
 type TokenHistoryPoint={at:string;inputTokens:number;outputTokens:number;calls:number;
   measuredInputs:number;measuredOutputs:number;runtimeMatchedTokens?:number;runtimeDurationMs?:number;
   runtimeSamples?:number;runtimeAverageTokensPerSecond?:number|null};
-const statusText: Record<string,string> = {
-  online:"在线", offline:"离线", suspect:"连接异常", draining:"停止调度", active:"进行中",
-  blocked:"阻塞", completed:"已完成", cancelled:"已取消",
-  rev_http_completed:"Synrex 已返回", connection_closed_early:"连接提前断开",
-  tool_completed_connection_closed:"工具已结束 / 连接提前断开",
-  tool_finished_http_not_observed:"工具完成 / HTTP 未确认",
-  rev_handler_error:"执行错误", rev_incomplete_or_log_window_truncated:"状态未确认",
-};
+let activeLocale: ConsoleLocale = "en";
 function time(value?: string) {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-CN", { month:"2-digit", day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false }) : value;
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(activeLocale === "zh" ? "zh-CN" : "en-US", { month:"2-digit", day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false }) : value;
 }
 function Badge({ value }: { value:string }) {
   const tone = ["online","completed","rev_http_completed"].includes(value) ? "ok"
     : ["offline","blocked","connection_closed_early","tool_completed_connection_closed","rev_handler_error"].includes(value) ? "bad" : "pending";
-  return <span className={`badge badge-${tone}`}><i />{statusText[value] ?? value}</span>;
+  const labels = consoleStrings(activeLocale).statuses;
+  return <span className={`badge badge-${tone}`}><i />{labels[value] ?? value}</span>;
 }
 function Panel({ title, hint, extra, children }: { title:string; hint?:string; extra?:ReactNode; children:ReactNode }) {
   return <section className="panel"><div className="panel-header"><div><h3>{title}</h3>{hint && <p>{hint}</p>}</div>{extra}</div>{children}</section>;
@@ -301,7 +298,8 @@ async function getJson<T>(url:string, init?:RequestInit):Promise<T> {
   if(!r.ok) throw new Error(r.status===401?"AUTH_REQUIRED":`HTTP ${r.status}`);
   return r.json() as Promise<T>;
 }
-function Login({ done }: { done:()=>void }) {
+function Login({ done, locale, toggleLocale }: { done:()=>void; locale:ConsoleLocale; toggleLocale:()=>void }) {
+  const s = consoleStrings(locale);
   const [password,setPassword]=useState("");
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
@@ -310,19 +308,23 @@ async function onSubmit(e:FormEvent) {
     try {
 await getJson("/console/api/login",{ method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({password}) });
       setPassword("");done();
-    } catch {setError("验证失败。请确认 Owner 密码，或稍后重试。");}
+    } catch {setError(s.loginFailed);}
     finally {setBusy(false);}
   }
   return <main className="login-bg"><div className="login-panel">
-    <span className="brand-mark">S</span><p className="eyebrow">SYNREX / OPERATIONS</p>
-    <h1>你的开发环境，<br/>一目了然。</h1>
-    <p className="login-subtitle">统一查看工作流、主机、持久任务和诊断证据。普通 GPT 对话仍是主要编程入口。</p>
-    <form onSubmit={onSubmit}><label htmlFor="owner-pass">Owner 密码</label>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:24}}>
+      <span className="brand-mark" style={{marginBottom:0}}>S</span>
+      <button type="button" className="lang-toggle" onClick={toggleLocale}>{locale==="en"?"中文":"EN"}</button>
+    </div>
+    <p className="eyebrow">{s.loginEyebrow}</p>
+    <h1>{s.loginTitleLine1}<br/>{s.loginTitleLine2}</h1>
+    <p className="login-subtitle">{s.loginSubtitle}</p>
+    <form onSubmit={onSubmit}><label htmlFor="owner-pass">{s.loginLabel}</label>
       <input id="owner-pass" autoComplete="current-password" type="password" required value={password}
-        onChange={e=>setPassword(e.target.value)} placeholder="请输入 Synrex Owner 密码"/>
+        onChange={e=>setPassword(e.target.value)} placeholder={s.loginPlaceholder}/>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary" type="submit" disabled={busy||!password}>{busy?"验证中…":"进入控制台 →"}</button>
-    </form><footer>私有访问 · 独立会话 · Owner 管理</footer>
+      <button className="primary" type="submit" disabled={busy||!password}>{busy?s.loginVerifying:s.loginSubmit}</button>
+    </form><footer>{s.loginFooter}</footer>
   </div></main>;
 }
 function Overview({ d, go }: {d:Snapshot;go:(v:View)=>void}) {
@@ -980,7 +982,8 @@ function Memory({d}:{d:Snapshot}) {
   </Panel></div>;
 }
 type Enrollment = {locked:boolean; acceptingNewConnections:boolean; allowUntilMs?:number};
-function EnrollmentPage() {
+function EnrollmentPage({ locale }: { locale: ConsoleLocale }) {
+  const s = consoleStrings(locale);
   const [status,setStatus]=useState<Enrollment|null>(null);
   const [minutes,setMinutes]=useState(10);
   const [once,setOnce]=useState(true);
@@ -991,30 +994,40 @@ function EnrollmentPage() {
   const refresh=useCallback(async()=>{
     const id=++generation.current;
     try {const next=await getJson<Enrollment>("/console/api/oauth-enrollment");if(id===generation.current){setStatus(next);setError("");}}
-    catch {if(id===generation.current){setStatus(null);setError("无法确认授权状态，请刷新或重新登录。");}}
-  },[]);
+    catch {if(id===generation.current){setStatus(null);setError(s.enrollmentFetchErr);}}
+  },[s.enrollmentFetchErr]);
   useEffect(()=>{if(busy)return;void refresh();const timer=window.setInterval(()=>{setNow(Date.now());void refresh();},5000);return()=>window.clearInterval(timer);},[refresh,busy]);
   async function change(action:"window"|"lock") {
     ++generation.current;setBusy(true);setError("");
     try {setStatus(await getJson<Enrollment>("/console/api/oauth-enrollment",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action,minutes,once})}));setNow(Date.now());}
-    catch {setStatus(null);setError("操作结果未确认，请先刷新状态，不要重复提交。");}
+    catch {setStatus(null);setError(s.enrollmentActionErr);}
     finally {setBusy(false);}
   }
   const remaining=status?.allowUntilMs?Math.max(0,Math.ceil((status.allowUntilMs-now)/1000)):0;
-  return <div className="stack"><Panel title="新客户端注册" hint="仅管理当前 OAuth 协调节点的新授权，不影响已有 Token。">
-    <div className="list-row"><div className="grow"><strong>{!status?"状态未知":!status.locked?"仅密码验证（无时间限制）":status.acceptingNewConnections&&remaining>0?"临时窗口已开启":"已锁定"}</strong>
-      <small>{status?.allowUntilMs&&remaining>0?`剩余 ${Math.floor(remaining/60)} 分 ${remaining%60} 秒 · ${new Date(status.allowUntilMs).toLocaleString()}`:"客户端仍须通过 Owner 密码验证"}</small></div><button type="button" disabled={busy} onClick={()=>void refresh()}>刷新状态</button></div>
-    <div className="list-row"><label className="grow" htmlFor="enrollment-minutes">开放时长</label><select id="enrollment-minutes" className="filter" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[1,5,10,15].map(m=><option key={m} value={m}>{m} 分钟</option>)}</select></div>
-    <div className="list-row"><label><input type="checkbox" checked={once} onChange={e=>setOnce(e.target.checked)}/> 首次新授权确认后自动关闭</label></div>
-    <div className="list-row"><button type="button" disabled={busy||!status||!status.locked} onClick={()=>void change("window")}>开启临时窗口</button><button type="button" disabled={busy||!status} onClick={()=>void change("lock")}>立即锁定</button></div>
+  return <div className="stack"><Panel title={s.enrollmentTitle} hint={s.enrollmentHint}>
+    <div className="list-row"><div className="grow"><strong>{!status?s.enrollmentUnknown:!status.locked?s.enrollmentPasswordOnly:status.acceptingNewConnections&&remaining>0?s.enrollmentWindowOpen:s.enrollmentLocked}</strong>
+      <small>{status?.allowUntilMs&&remaining>0?`${Math.floor(remaining/60)}m ${remaining%60}s · ${new Date(status.allowUntilMs).toLocaleString()}`:s.enrollmentPasswordRequired}</small></div><button type="button" disabled={busy} onClick={()=>void refresh()}>{s.enrollmentRefresh}</button></div>
+    <div className="list-row"><label className="grow" htmlFor="enrollment-minutes">{s.enrollmentDuration}</label><select id="enrollment-minutes" className="filter" value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>{[1,5,10,15].map(m=><option key={m} value={m}>{s.enrollmentMinutes(m)}</option>)}</select></div>
+    <div className="list-row"><label><input type="checkbox" checked={once} onChange={e=>setOnce(e.target.checked)}/> {s.enrollmentCloseOnce}</label></div>
+    <div className="list-row"><button type="button" disabled={busy||!status||!status.locked} onClick={()=>void change("window")}>{s.enrollmentOpenBtn}</button><button type="button" disabled={busy||!status} onClick={()=>void change("lock")}>{s.enrollmentLockBtn}</button></div>
     {error&&<p className="form-error" role="alert">{error}</p>}
-    <p className="footnote">到期自动关闭。已授权客户端无需重新连接。仅在准备添加可信客户端时开放。</p>
+    <p className="footnote">{s.enrollmentFootnote}</p>
   </Panel></div>;
 }
 function App() {
+  const [locale,setLocale]=useState<ConsoleLocale>(()=>loadConsoleLocale());
+  activeLocale = locale;
+  const s = consoleStrings(locale);
+  const toggleLocale = useCallback(()=>{
+    setLocale((prev)=>{
+      const next: ConsoleLocale = prev === "en" ? "zh" : "en";
+      saveConsoleLocale(next);
+      return next;
+    });
+  },[]);
   const [auth,setAuth]=useState<boolean|null>(null);
   const [data,setData]=useState<Snapshot|null>(null);
-  const [view,setView]=useState<View>("overview");
+  const [view,setView]=useState<View>("command");
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
   const [clock,setClock]=useState(Date.now());
@@ -1035,10 +1048,10 @@ function App() {
     catch(e) { if(inflight.current===controller){
       if(e instanceof Error&&e.message==="AUTH_REQUIRED")setAuth(false);
       else {setAuth(true);setError(controller.signal.aborted
-        ?"快照请求超时（8 秒），仍显示上次成功的数据。":"快照服务暂不可用，仍显示上次成功的数据。");}
+        ?s.timeoutError:s.unavailableError);}
     }}
     finally {window.clearTimeout(timeout);if(inflight.current===controller){inflight.current=null;setLoading(false);}}
-  },[]);
+  },[s.timeoutError,s.unavailableError]);
   useEffect(()=>{void refresh();},[refresh]);
   useEffect(()=>{if(!auth) return; const timer=window.setInterval(()=>{
     if(!document.hidden)void refresh();
@@ -1072,41 +1085,48 @@ try{
     try {await getJson("/console/api/logout",{method:"POST",headers:{"content-type":"application/json"}});}
     finally {setAuth(false);setData(null);}
   }
-  if(auth===null) return <main className="boot">正在连接 Synrex…</main>;
-  if(!auth) return <Login done={()=>void refresh()}/>;
-  const meta=menus.find(x=>x.id===view)!;
+  if(auth===null) return <main className="boot">{s.booting}</main>;
+  if(!auth) return <Login done={()=>void refresh()} locale={locale} toggleLocale={toggleLocale}/>;
+  const meta=s.menus[view] ?? { title: view, caption: "" };
   const ageMs=clock-Date.parse(data?.generatedAt??"");
   const stale=!data||Boolean(data.snapshotStale)||data.sourceHealth?.available===false||!Number.isFinite(ageMs)||ageMs>45000||Boolean(error);
+  const directView = view === "command" || view === "enrollment" || view === "workspaces";
   return <div className="shell"><aside className="sidebar"><div className="brand"><div className="brand-mark">S</div>
-<div><strong>SYNREX<span>.</span></strong><small>CONTROL PLANE</small></div></div>
-    <p className="sidebar-label">WORKSPACE</p><nav aria-label="Synrex 管理导航">
-      {menus.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`}
+<div><strong>SYNREX<span>.</span></strong><small>{s.brandSubtitle}</small></div></div>
+    <p className="sidebar-label">{s.workspaceSection}</p><nav aria-label="Synrex Navigation">
+      {menuDefs.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`}
         onClick={()=>setView(item.id)} aria-current={view===item.id?"page":undefined}>
-        <span className="nav-symbol">{item.symbol}</span>{item.title}</button>)}</nav>
-    <div className="sidebar-bottom"><div className="owner"><span className="round-symbol">♙</span><div><strong>Owner Access</strong><small>授权管理</small></div></div>
-      <button onClick={()=>void logout()}>退出登录 ↗</button></div>
+        <span className="nav-symbol">{item.symbol}</span>{s.menus[item.id]?.title ?? item.id}</button>)}</nav>
+    <div className="sidebar-bottom"><div className="owner"><span className="round-symbol">♙</span><div><strong>{s.ownerTitle}</strong><small>{s.ownerSubtitle}</small></div></div>
+      <button onClick={()=>void logout()}>{s.logout}</button></div>
   </aside><main className="main"><header className="topbar"><span>Synrex Console <b>/</b> <strong>{meta.title}</strong></span>
-    <div><span className={`online-dot ${stale?"offline-dot":""}`}/> {stale?"数据不可确认":"快照正常"} <button className="refresh" onClick={()=>void refresh(true)}>{loading?"↻ 重新请求":"↻ 刷新"}</button></div>
+    <div>
+      <button type="button" className="lang-toggle" onClick={toggleLocale}>{locale==="en"?"中文":"EN"}</button>
+      <span className={`online-dot ${stale?"offline-dot":""}`}/> {stale?s.snapshotUnconfirmed:s.snapshotHealthy}
+      <button className="refresh" onClick={()=>void refresh(true)}>{loading?s.refreshing:s.refresh}</button>
+    </div>
   </header><div className="content"><div className="heading"><p className="eyebrow">SYNREX OPERATIONS / {view.toUpperCase()}</p>
-    <h1>{view==="overview"?"开发环境，一目了然。":meta.title}</h1>
-    <div className="heading-line"><p>{view==="overview"?"主机、执行、工作流与诊断，一站式掌控。":meta.caption+" · 显示已有的真实数据"}</p>
-      <span>更新于 {time(data?.generatedAt)} · {Number.isFinite(ageMs)?Math.max(0,Math.round(ageMs/1000))+" 秒前":"时间未知"}</span></div></div>
-    {stale&&<div className="error-banner" role="alert">Console 数据不可确认：当前为历史数据或采集失败，不代表实时进程状态。请检查独立快照服务。</div>}
-    {data?.sourceHealth?.available===false&&<div className="error-banner" role="alert">
-      以下数据源未能读取，受影响的空列表和 0 不代表实际为零：{data.sourceHealth.unavailable.join("、")}。
+    <h1>{view==="overview"?s.overviewHeading:meta.title}</h1>
+    <div className="heading-line"><p>{view==="overview"?s.overviewSubtitle:`${meta.caption} · ${s.realDataSuffix}`}</p>
+      <span>{s.updatedAt} {time(data?.generatedAt)} · {Number.isFinite(ageMs)?s.secondsAgo(Math.max(0,Math.round(ageMs/1000))):s.timeUnknown}</span></div></div>
+    {!directView&&stale&&<div className="error-banner" role="alert">{s.staleBanner}</div>}
+    {!directView&&data?.sourceHealth?.available===false&&<div className="error-banner" role="alert">
+      {s.sourceHealthBanner(data.sourceHealth.unavailable)}
     </div>}
-    {error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>重试</button></div>}
-    {view==="enrollment"?<EnrollmentPage/>:data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
+    {!directView&&error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>{s.retry}</button></div>}
+    {view==="command"?<CommandWorkbench locale={locale}/>
+      :view==="enrollment"?<EnrollmentPage locale={locale}/>
+      :view==="workspaces"?<Workspaces/>
+      :data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
       {view==="usage"&&<Usage d={data}/>}
       {view==="workflows"&&<Workflows d={data}/>}
-      {view==="workspaces"&&<Workspaces/>}
       {view==="tasks"&&<Tasks d={data}/>}
       {view==="nodes"&&<Nodes d={data}/>}
       {view==="diagnostics"&&<Diagnostics d={data}/>}
       {view==="correlation"&&<LegacyDiagnostics d={data} clockOffsetMs={clockOffsetMs} clockUncertaintyMs={clockUncertaintyMs}/>}
       {view==="resources"&&<Resources d={data}/>}
-      {view==="memory"&&<Memory d={data}/>}</>:<Blank>暂无系统数据</Blank>}
-    <footer className="content-footer">Synrex Console · {data?.service.release??"离线"} <span>OWNER CONTROL · GPT IS THE ORCHESTRATOR</span></footer>
+      {view==="memory"&&<Memory d={data}/>}</>:<Blank>{s.noData}</Blank>}
+    <footer className="content-footer">Synrex Console · {data?.service.release??s.offlineRelease} <span>{s.footerTagline}</span></footer>
   </div></main></div>;
 }
 const container=document.getElementById("app");
