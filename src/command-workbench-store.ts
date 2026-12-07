@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-export type CommandProvider = "openai" | "anthropic" | "gemini";
+export type CommandProvider = "cli" | "openai" | "anthropic" | "gemini";
 
 export interface CommandSession {
   id: string;
@@ -13,6 +13,7 @@ export interface CommandSession {
   baseUrl?: string;
   nodeHint?: string;
   workspaceHint?: string;
+  cliSessionId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -37,13 +38,14 @@ export interface CommandMessage {
   createdAt: string;
 }
 
-const VALID_PROVIDERS = new Set<CommandProvider>(["openai", "anthropic", "gemini"]);
+const VALID_PROVIDERS = new Set<CommandProvider>(["cli", "openai", "anthropic", "gemini"]);
 
 export function isCommandProvider(value: unknown): value is CommandProvider {
   return typeof value === "string" && VALID_PROVIDERS.has(value as CommandProvider);
 }
 
 export function defaultModelForProvider(provider: CommandProvider): string {
+  if (provider === "cli") return "codex";
   if (provider === "anthropic") return "claude-sonnet-4-5";
   if (provider === "gemini") return "gemini-2.5-pro";
   return "gpt-4.1";
@@ -75,6 +77,7 @@ export class CommandWorkbenchStore {
         base_url TEXT,
         node_hint TEXT,
         workspace_hint TEXT,
+        cli_session_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -96,6 +99,10 @@ export class CommandWorkbenchStore {
       CREATE INDEX IF NOT EXISTS command_messages_session_idx
         ON command_messages(session_id, id ASC);
     `);
+    const cols = this.db.prepare("PRAGMA table_info(command_sessions)").all() as Array<{ name?: string }>;
+    if (!cols.some((c) => c.name === "cli_session_id")) {
+      this.db.exec("ALTER TABLE command_sessions ADD COLUMN cli_session_id TEXT");
+    }
   }
 
   createSession(input: {
@@ -126,7 +133,7 @@ export class CommandWorkbenchStore {
 
   listSessions(limit = 50): CommandSession[] {
     const rows = this.db.prepare(`
-      SELECT id, title, provider, model, base_url, node_hint, workspace_hint, created_at, updated_at
+      SELECT id, title, provider, model, base_url, node_hint, workspace_hint, cli_session_id, created_at, updated_at
       FROM command_sessions
       ORDER BY updated_at DESC
       LIMIT ?
@@ -136,7 +143,7 @@ export class CommandWorkbenchStore {
 
   getSession(id: string): CommandSession | undefined {
     const row = this.db.prepare(`
-      SELECT id, title, provider, model, base_url, node_hint, workspace_hint, created_at, updated_at
+      SELECT id, title, provider, model, base_url, node_hint, workspace_hint, cli_session_id, created_at, updated_at
       FROM command_sessions
       WHERE id = ?
     `).get(id) as Record<string, string | null> | undefined;
@@ -150,6 +157,7 @@ export class CommandWorkbenchStore {
     baseUrl?: string | null;
     nodeHint?: string | null;
     workspaceHint?: string | null;
+    cliSessionId?: string | null;
   }): CommandSession | undefined {
     const current = this.getSession(id);
     if (!current) return undefined;
@@ -161,11 +169,12 @@ export class CommandWorkbenchStore {
       baseUrl: patch.baseUrl === null ? undefined : patch.baseUrl !== undefined ? (patch.baseUrl.trim() || undefined) : current.baseUrl,
       nodeHint: patch.nodeHint === null ? undefined : patch.nodeHint !== undefined ? (patch.nodeHint.trim() || undefined) : current.nodeHint,
       workspaceHint: patch.workspaceHint === null ? undefined : patch.workspaceHint !== undefined ? (patch.workspaceHint.trim() || undefined) : current.workspaceHint,
+      cliSessionId: patch.cliSessionId === null ? undefined : patch.cliSessionId !== undefined ? (patch.cliSessionId.trim() || undefined) : current.cliSessionId,
       updatedAt: new Date().toISOString(),
     };
     this.db.prepare(`
       UPDATE command_sessions
-      SET title = ?, provider = ?, model = ?, base_url = ?, node_hint = ?, workspace_hint = ?, updated_at = ?
+      SET title = ?, provider = ?, model = ?, base_url = ?, node_hint = ?, workspace_hint = ?, cli_session_id = ?, updated_at = ?
       WHERE id = ?
     `).run(
       next.title,
@@ -174,6 +183,7 @@ export class CommandWorkbenchStore {
       next.baseUrl ?? null,
       next.nodeHint ?? null,
       next.workspaceHint ?? null,
+      next.cliSessionId ?? null,
       next.updatedAt,
       id,
     );
@@ -271,6 +281,7 @@ function rowToSession(row: Record<string, string | null>): CommandSession {
     baseUrl: row.base_url ?? undefined,
     nodeHint: row.node_hint ?? undefined,
     workspaceHint: row.workspace_hint ?? undefined,
+    cliSessionId: row.cli_session_id ?? undefined,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };

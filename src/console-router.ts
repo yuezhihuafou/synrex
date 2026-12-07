@@ -19,9 +19,11 @@ import {
 } from "./command-workbench-store.js";
 import {
   envProviderAvailability,
+  parseCliModelSpec,
   redactKey,
   runCommandTurn,
   validateProviderBaseUrl,
+  type CommandCliRunner,
   type CommandToolExecutor,
 } from "./command-workbench-llm.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
@@ -29,6 +31,7 @@ import type { WorkflowRuntime } from "./workflow-runtime.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
+  cliRunner?: CommandCliRunner;
   listNodes?: () => Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
   systemInstructions?: string;
   fetchImpl?: typeof fetch;
@@ -396,10 +399,18 @@ export function registerSynrexConsole(
       description: tool.description.slice(0, 220),
     })) : [];
     const nodes = runtime?.listNodes?.() ?? [];
+    const cliProviders = runtime?.cliRunner?.listProviders() ?? [];
+    const firstAvailableCli = cliProviders.find((p) => p.available)?.id;
+    const allowedRoots = runtime?.cliRunner?.allowedRoots() ?? config.allowedRoots ?? [];
     res.json({
       available: Boolean(runtime),
+      defaultProvider: firstAvailableCli ? "cli" : "openai",
+      defaultCliProvider: firstAvailableCli ?? "codex",
+      cliProviders,
+      allowedRoots,
       envKeys: envProviderAvailability(),
       defaultModels: {
+        cli: firstAvailableCli ?? defaultModelForProvider("cli"),
         openai: defaultModelForProvider("openai"),
         anthropic: defaultModelForProvider("anthropic"),
         gemini: defaultModelForProvider("gemini"),
@@ -421,12 +432,13 @@ export function registerSynrexConsole(
     if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
     try {
       const body = req.body ?? {};
-      const provider = body.provider !== undefined ? body.provider : "openai";
+      const firstCli = options.commandRuntime?.cliRunner?.listProviders().find((p) => p.available)?.id;
+      const provider = body.provider !== undefined ? body.provider : (firstCli ? "cli" : "openai");
       if (!isCommandProvider(provider)) {
-        res.status(400).json({ error: "Unsupported provider. Use openai, anthropic, or gemini." });
+        res.status(400).json({ error: "Unsupported provider. Use cli, openai, anthropic, or gemini." });
         return;
       }
-      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+      if (provider !== "cli" && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
         validateProviderBaseUrl(provider, body.baseUrl);
       }
       const session = getWorkbenchStore().createSession({
@@ -482,9 +494,13 @@ export function registerSynrexConsole(
         res.status(400).json({ error: "Unsupported provider" });
         return;
       }
-      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+      if (nextProvider !== "cli" && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
         validateProviderBaseUrl(nextProvider, body.baseUrl);
       }
+      const nextModel = typeof body.model === "string" ? body.model : existing.model;
+      const cliChanged = existing.provider !== nextProvider
+        || (nextProvider === "cli" && parseCliModelSpec(existing.model).cliId !== parseCliModelSpec(nextModel).cliId)
+        || (typeof body.workspaceHint === "string" && body.workspaceHint.trim() !== (existing.workspaceHint ?? ""));
       const session = store.updateSession(id, {
         title: typeof body.title === "string" ? body.title : undefined,
         provider: nextProvider,
@@ -492,6 +508,7 @@ export function registerSynrexConsole(
         baseUrl: body.baseUrl === null ? null : typeof body.baseUrl === "string" ? body.baseUrl : undefined,
         nodeHint: body.nodeHint === null ? null : typeof body.nodeHint === "string" ? body.nodeHint : undefined,
         workspaceHint: body.workspaceHint === null ? null : typeof body.workspaceHint === "string" ? body.workspaceHint : undefined,
+        ...(cliChanged ? { cliSessionId: null } : {}),
       });
       res.json({ session });
     } catch (error) {
@@ -562,6 +579,7 @@ export function registerSynrexConsole(
           maxWallMs,
           systemInstructions: runtime.systemInstructions ?? "",
           executor: runtime.executor,
+          cliRunner: runtime.cliRunner,
           store,
           fetchImpl: runtime.fetchImpl,
           signal: controller.signal,
@@ -659,6 +677,7 @@ export function registerSynrexConsole(
           maxWallMs,
           systemInstructions: runtime.systemInstructions ?? "",
           executor: runtime.executor,
+          cliRunner: runtime.cliRunner,
           store,
           fetchImpl: runtime.fetchImpl,
           signal: controller.signal,

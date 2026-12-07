@@ -6,6 +6,7 @@ import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { requestTraceMiddleware, bodyReadyTrace } from "./http-trace.js";
 import { traceEvent, traceStage, errorCategory } from "./trace-stages.js";
 import { registerSynrexConsole } from "./console-router.js";
+import { createCommandCliRunner } from "./command-workbench-cli.js";
 import { watchToolExecution } from "./tool-execution-watch.js";
 import { WorkspaceOperationGate } from "./workspace-operation-gate.js";
 import { hostsDirectory, joinsDirectory } from "./multinode/topology.js";
@@ -1532,6 +1533,7 @@ export function createServer(
   const consoleHandle = registerSynrexConsole(app, config, {
     commandRuntime: {
       executor: commandInvoker,
+      cliRunner: createCommandCliRunner(config),
       listNodes: () => controlPlaneStore.listNodes().map((node) => ({
         id: node.id,
         alias: node.alias,

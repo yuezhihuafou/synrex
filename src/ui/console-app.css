@@ -916,6 +916,33 @@ a { color: inherit; }
   margin-bottom: 16px;
 }
 
+.cw-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+
+.cw-mode-tab {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.14s, color 0.14s;
+}
+.cw-mode-tab.active {
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
 .cw-form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

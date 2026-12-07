@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ConsoleLocale } from "./console-i18n.js";
 
-type Provider = "openai" | "anthropic" | "gemini";
+type Provider = "cli" | "openai" | "anthropic" | "gemini";
 
 interface CommandSession {
   id: string;
@@ -11,6 +11,7 @@ interface CommandSession {
   baseUrl?: string;
   nodeHint?: string;
   workspaceHint?: string;
+  cliSessionId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,9 +29,21 @@ interface CommandMessage {
   createdAt: string;
 }
 
+interface CliProviderInfo {
+  id: string;
+  label: string;
+  available: boolean;
+  defaultModel?: string;
+  reason?: string;
+}
+
 interface CommandConfig {
   available: boolean;
-  envKeys: Record<Provider, boolean>;
+  defaultProvider?: Provider;
+  defaultCliProvider?: string;
+  cliProviders?: CliProviderInfo[];
+  allowedRoots?: string[];
+  envKeys: Record<"openai" | "anthropic" | "gemini", boolean>;
   defaultModels: Record<Provider, string>;
   tools: Array<{ name: string; description: string }>;
   nodes: Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
@@ -63,16 +76,28 @@ function saveRememberPref(remember: boolean): void {
   } catch { /* ignore */ }
 }
 function loadStoredKey(provider: Provider): string {
+  if (provider === "cli") return "";
   try {
     if (window.localStorage.getItem(REMEMBER_FLAG) !== "1") return "";
     return window.localStorage.getItem(KEY_PREFIX + provider) ?? "";
   } catch { return ""; }
 }
 function saveStoredKey(provider: Provider, value: string, remember: boolean): void {
+  if (provider === "cli") return;
   try {
     if (remember && value.trim()) window.localStorage.setItem(KEY_PREFIX + provider, value.trim());
     else window.localStorage.removeItem(KEY_PREFIX + provider);
   } catch { /* ignore */ }
+}
+
+function parseCliSpec(spec: string): { cliId: string; modelOverride: string } {
+  const idx = spec.indexOf(":");
+  if (idx <= 0) return { cliId: spec.trim() || "codex", modelOverride: "" };
+  return { cliId: spec.slice(0, idx).trim() || "codex", modelOverride: spec.slice(idx + 1).trim() };
+}
+
+function formatCliSpec(cliId: string, modelOverride: string): string {
+  return modelOverride.trim() ? `${cliId}:${modelOverride.trim()}` : cliId;
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -96,13 +121,22 @@ const COPY = {
     opsBtn: "Nodes & Ops",
     logout: "Sign out",
     setKeyPill: "Set API key",
+    cliTag: "CLI",
     keyReady: "Ready",
-    settingsTitle: "Model & Connection",
-    settingsSubtitle: "Keys stay in your browser and are never written to Synrex disk or SQLite.",
+    settingsTitle: "Engine & Connection",
+    settingsSubtitleCli: "Uses your host's logged-in subscription CLI directly — zero API key required.",
+    settingsSubtitleApi: "API keys stay in your browser and are never written to Synrex disk or SQLite.",
+    tabCli: "Local CLI (No Key)",
+    tabApi: "API Key / Ollama",
+    cliSelect: "Installed CLI",
+    cliNone: "No local CLI detected on this host. Switch to API Key / Ollama.",
+    cliModelOverride: "Model override (optional)",
+    cliModelPlaceholder: "Leave empty to use CLI default",
+    workspaceDir: "Working directory",
     provider: "Provider",
     model: "Model",
     baseUrl: "Base URL (optional)",
-    baseUrlPlaceholder: "Default official endpoint, or relay / http://127.0.0.1:11434/v1",
+    baseUrlPlaceholder: "Official default, or relay / http://127.0.0.1:11434/v1",
     apiKey: "API Key",
     apiKeyPlaceholderEnv: "Optional — server env key is already set",
     apiKeyPlaceholderReq: "sk-… / API key",
@@ -111,12 +145,13 @@ const COPY = {
     autoNode: "Auto (Synrex routing)",
     done: "Done",
     heroTitle: "What should we work on?",
-    heroSubtitle: "Plan, inspect repos, dispatch local CLI agents, and review verified diffs across your machines.",
-    keyBanner: "Connect an OpenAI, Anthropic, Gemini, or local Ollama endpoint to start.",
-    configureBtn: "Configure model →",
+    heroSubtitleCli: "Talk directly to your host's logged-in CLI (Codex, Claude Code, Antigravity) — zero API keys, persistent threads.",
+    heroSubtitleApi: "Plan, inspect repos, dispatch local CLI agents, and review verified diffs across your machines.",
+    keyBanner: "Connect a local CLI or configure an OpenAI / Anthropic / Gemini / Ollama endpoint to start.",
+    configureBtn: "Configure →",
     promptPlaceholder: "Message Synrex…",
-    runningStep: (step: number, max: number) => `Step ${step}/${max} · Thinking…`,
-    runningTool: (step: number, name: string) => `Step ${step} · Running ${name}…`,
+    runningStep: (step: number, max: number) => max === 1 ? "Running CLI…" : `Step ${step}/${max} · Thinking…`,
+    runningTool: (step: number, name: string) => name.includes("CLI") || name.includes("·") ? name : `Step ${step} · Running ${name}…`,
     cancelled: "Stopped.",
     toolError: "Failed",
     toolOk: "Done",
@@ -128,13 +163,12 @@ const COPY = {
     hideLog: "Hide log",
     logUnavailable: "Run log unavailable on this host.",
     runtimeUnavailable: "Command Workbench runtime is not mounted on this server.",
-    toolsCount: (n: number) => `${n} tools`,
     onlineSummary: (on: number, total: number) => `${on}/${total} online`,
     starters: [
-      { title: "Check machines & services", desc: "Inspect CPU, memory, disk & health", text: "Open a host session on my node, check disk, memory, and service health, and summarize anything needing attention." },
-      { title: "Inspect repo & run tests", desc: "Verify real exit codes and receipts", text: "Open my workspace, inspect the repository structure, and run the focused test suite. Report real exit codes and receipts." },
-      { title: "Plan fix in worktree", desc: "Isolated Git branch before editing", text: "Open an isolated Git worktree, inspect the issue, and discuss the minimal fix with me before editing." },
-      { title: "Review recent changes", desc: "Inspect diffs and active workflows", text: "List active workspaces or recent changes across my nodes and summarize what is in progress." },
+      { title: "Check host & services", desc: "Inspect CPU, memory, disk & health", text: "Check this machine's disk, memory, and key service health, and summarize anything needing attention." },
+      { title: "Inspect repo & run tests", desc: "Check git status and run tests", text: "Inspect the current repository git status and structure, then run the focused test suite and report real exit codes." },
+      { title: "Plan a safe fix", desc: "Analyze first, edit after review", text: "Inspect recent commits and open issues in this repo, and propose a minimal plan before making edits." },
+      { title: "Check multi-host cluster", desc: "Review connected Synrex nodes", text: "Summarize the current Synrex cluster status, active workspaces, and anything currently running." },
     ],
   },
   zh: {
@@ -144,12 +178,21 @@ const COPY = {
     opsBtn: "节点与运维",
     logout: "退出",
     setKeyPill: "配置 Key",
+    cliTag: "免 Key",
     keyReady: "就绪",
-    settingsTitle: "模型与连接设置",
-    settingsSubtitle: "API Key 仅保存在当前浏览器，绝不写入 Synrex 磁盘或数据库。",
+    settingsTitle: "引擎与连接设置",
+    settingsSubtitleCli: "直接驱动主机已登录的订阅 CLI，完全无需 API Key，自动续接对话上下文。",
+    settingsSubtitleApi: "API Key 仅保存在当前浏览器，绝不写入 Synrex 磁盘或数据库。",
+    tabCli: "本地 CLI（免 Key）",
+    tabApi: "自带 API / Ollama",
+    cliSelect: "选择本机已装 CLI",
+    cliNone: "当前主机未检测到可用 CLI，请切换到「自带 API / Ollama」。",
+    cliModelOverride: "指定模型（可选）",
+    cliModelPlaceholder: "留空使用 CLI 默认订阅模型",
+    workspaceDir: "工作目录",
     provider: "模型协议",
     model: "模型名称",
-    baseUrl: "Base URL（可选，支持中转或 Ollama）",
+    baseUrl: "Base URL（可选，支持中转或本地模型）",
     baseUrlPlaceholder: "留空走官方地址，或填中转 / http://127.0.0.1:11434/v1",
     apiKey: "API Key",
     apiKeyPlaceholderEnv: "可留空（服务端环境变量已配置）",
@@ -158,13 +201,14 @@ const COPY = {
     nodeHint: "默认执行节点",
     autoNode: "自动（由 Synrex 智能路由）",
     done: "完成",
-    heroTitle: "今天想在机器上做什么？",
-    heroSubtitle: "跨机排障、审阅代码、派发本地 Codex / Claude 并查看真实执行回执。",
-    keyBanner: "先填入 OpenAI / Claude / Gemini 或本机 Ollama 配置即可开始指挥。",
-    configureBtn: "去配置模型 →",
-    promptPlaceholder: "给 Synrex 发指令…",
-    runningStep: (step: number, max: number) => `第 ${step}/${max} 步 · 思考中…`,
-    runningTool: (step: number, name: string) => `第 ${step} 步 · 执行 ${name}…`,
+    heroTitle: "今天想让主机做什么？",
+    heroSubtitleCli: "直连你主机已登录的 Codex / Claude Code / Antigravity 订阅 CLI，零 API Key、多会话并行。",
+    heroSubtitleApi: "跨机排障、审阅代码、派发本地代理并查看真实执行回执。",
+    keyBanner: "请选择本机免 Key CLI，或配置 OpenAI / Claude / Gemini / 本地模型。",
+    configureBtn: "去配置 →",
+    promptPlaceholder: "直接发指令…",
+    runningStep: (step: number, max: number) => max === 1 ? "正在调用本机 CLI…" : `第 ${step}/${max} 步 · 思考中…`,
+    runningTool: (step: number, name: string) => name.includes("CLI") || name.includes("·") ? name : `第 ${step} 步 · 执行 ${name}…`,
     cancelled: "已停止当前回合。",
     toolError: "失败",
     toolOk: "完成",
@@ -176,18 +220,17 @@ const COPY = {
     hideLog: "收起日志",
     logUnavailable: "当前主机暂无该运行日志。",
     runtimeUnavailable: "当前服务端未挂载 Command Workbench 运行时。",
-    toolsCount: (n: number) => `${n} 工具`,
     onlineSummary: (on: number, total: number) => `${on}/${total} 在线`,
     starters: [
-      { title: "巡检主机与服务", desc: "检查磁盘、内存与在线状态", text: "使用 open_host 打开主机运维会话，检查磁盘、内存与核心服务状态，汇总需要注意的异常项。" },
-      { title: "检查仓库并跑测试", desc: "按真实退出码和日志汇报", text: "打开目标工作区，查看仓库结构并运行核心测试，按真实退出码和日志回执向我汇报。" },
-      { title: "隔离 worktree 规划修改", desc: "先讨论最小改动方案再动手", text: "创建一个隔离 Git worktree，先定位问题并和我讨论最小修改方案，确认后再派发修改与验证。" },
-      { title: "查看跨机工作区进展", desc: "盘点当前节点和进行中任务", text: "帮我检查当前在线节点以及正在进行的工作区或任务状态，整理成简洁清单。" },
+      { title: "检查主机与服务", desc: "查看磁盘、内存与服务健康度", text: "帮我检查当前主机的磁盘、内存与核心服务运行状态，简洁汇报需要注意的异常项。" },
+      { title: "巡检仓库并跑测试", desc: "查看 git 状态并验证测试", text: "检查当前工作区仓库的 git 状态与核心测试，按真实退出码和输出汇报结果。" },
+      { title: "先分析再动手改", desc: "看清方案后再修改代码", text: "先帮我查看当前项目的最近提交与关键模块结构，讨论清楚最小改动方案后再动手。" },
+      { title: "盘点节点与任务", desc: "查看当前在线机器和工作区", text: "检查当前在线节点、活跃工作区或后台任务状态，给我一个清爽的清单。" },
     ],
   },
 } as const;
 
-const MODEL_PRESETS: Array<{ label: string; provider: Provider; model: string; baseUrl?: string }> = [
+const API_PRESETS: Array<{ label: string; provider: Exclude<Provider, "cli">; model: string; baseUrl?: string }> = [
   { label: "GPT-4.1", provider: "openai", model: "gpt-4.1" },
   { label: "GPT-5", provider: "openai", model: "gpt-5" },
   { label: "Claude Sonnet", provider: "anthropic", model: "claude-sonnet-4-5" },
@@ -324,12 +367,13 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
   const [sessions, setSessions] = useState<CommandSession[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [messages, setMessages] = useState<CommandMessage[]>([]);
-  const [provider, setProvider] = useState<Provider>("openai");
-  const [model, setModel] = useState("gpt-4.1");
+  const [provider, setProvider] = useState<Provider>("cli");
+  const [model, setModel] = useState("codex");
   const [baseUrl, setBaseUrl] = useState("");
   const [nodeHint, setNodeHint] = useState("");
+  const [workspaceHint, setWorkspaceHint] = useState("");
   const [rememberKey, setRememberKey] = useState<boolean>(() => loadRememberPref());
-  const [apiKey, setApiKey] = useState<string>(() => loadStoredKey("openai"));
+  const [apiKey, setApiKey] = useState<string>("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [liveStatus, setLiveStatus] = useState("");
@@ -355,6 +399,11 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
     } else {
       setActiveId("");
       setMessages([]);
+      const defProv = cfg.defaultProvider ?? "cli";
+      setProvider(defProv);
+      setModel(defProv === "cli" ? (cfg.defaultCliProvider ?? "codex") : (cfg.defaultModels[defProv] ?? "gpt-4.1"));
+      if (cfg.allowedRoots?.[0]) setWorkspaceHint(cfg.allowedRoots[0]);
+      if (defProv !== "cli") setApiKey(loadStoredKey(defProv));
     }
   }, [activeId]);
 
@@ -366,8 +415,11 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
     setModel(data.session.model);
     setBaseUrl(data.session.baseUrl ?? "");
     setNodeHint(data.session.nodeHint ?? "");
-    const stored = loadStoredKey(data.session.provider);
-    if (stored) setApiKey(stored);
+    setWorkspaceHint(data.session.workspaceHint ?? "");
+    if (data.session.provider !== "cli") {
+      const stored = loadStoredKey(data.session.provider);
+      if (stored) setApiKey(stored);
+    }
   }, []);
 
   useEffect(() => {
@@ -404,9 +456,10 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           provider,
-          model: model.trim() || config?.defaultModels[provider] || "gpt-4.1",
-          baseUrl: baseUrl.trim() || undefined,
+          model: model.trim() || config?.defaultModels[provider] || "codex",
+          baseUrl: provider === "cli" ? undefined : (baseUrl.trim() || undefined),
           nodeHint: nodeHint.trim() || undefined,
+          workspaceHint: workspaceHint.trim() || config?.allowedRoots?.[0] || undefined,
         }),
       });
       await loadSessions(created.session.id);
@@ -438,7 +491,7 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
 
   async function applyAndCloseSettings() {
     saveRememberPref(rememberKey);
-    saveStoredKey(provider, apiKey, rememberKey);
+    if (provider !== "cli") saveStoredKey(provider, apiKey, rememberKey);
     if (activeId) {
       try {
         const updated = await apiJson<{ session: CommandSession }>(`/console/api/command/sessions/${activeId}`, {
@@ -446,9 +499,10 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             provider,
-            model: model.trim() || config?.defaultModels[provider] || "gpt-4.1",
-            baseUrl: baseUrl.trim() ? baseUrl.trim() : null,
+            model: model.trim() || config?.defaultModels[provider] || "codex",
+            baseUrl: provider === "cli" ? null : (baseUrl.trim() ? baseUrl.trim() : null),
             nodeHint: nodeHint.trim() ? nodeHint.trim() : null,
+            workspaceHint: workspaceHint.trim() ? workspaceHint.trim() : null,
           }),
         });
         setSessions((prev) => prev.map((s) => (s.id === updated.session.id ? updated.session : s)));
@@ -462,6 +516,14 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
   function cancelTurn() {
     abortRef.current?.abort();
     abortRef.current = null;
+    if (activeId) {
+      void fetch(`/console/api/command/sessions/${activeId}/cancel`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }).catch(() => {});
+    }
     setBusy(false);
     setLiveStatus("");
     setError(t.cancelled);
@@ -472,7 +534,7 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
     if (!text || busy) return;
     setBusy(true);
     setError("");
-    setLiveStatus(t.runningStep(1, 8));
+    setLiveStatus(t.runningStep(1, provider === "cli" ? 1 : 8));
     setDrawerOpen(false);
 
     const controller = new AbortController();
@@ -487,8 +549,9 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
           body: JSON.stringify({
             provider,
             model,
-            baseUrl: baseUrl.trim() || undefined,
+            baseUrl: provider === "cli" ? undefined : (baseUrl.trim() || undefined),
             nodeHint: nodeHint.trim() || undefined,
+            workspaceHint: workspaceHint.trim() || config?.allowedRoots?.[0] || undefined,
           }),
         });
         targetId = created.session.id;
@@ -501,8 +564,9 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
           body: JSON.stringify({
             provider,
             model,
-            baseUrl: baseUrl.trim() ? baseUrl.trim() : null,
+            baseUrl: provider === "cli" ? null : (baseUrl.trim() ? baseUrl.trim() : null),
             nodeHint: nodeHint.trim() ? nodeHint.trim() : null,
+            workspaceHint: workspaceHint.trim() ? workspaceHint.trim() : null,
           }),
         });
       }
@@ -515,7 +579,7 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
         headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({
           prompt: text,
-          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          ...(provider !== "cli" && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         }),
         signal: controller.signal,
       });
@@ -592,12 +656,23 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
     void submitText(prompt);
   }
 
-  const hasEnvKey = Boolean(config?.envKeys[provider]);
+  const cliProviders = config?.cliProviders ?? [];
+  const availableClis = cliProviders.filter((p) => p.available);
+  const { cliId, modelOverride } = parseCliSpec(model);
+  const activeCliInfo = cliProviders.find((p) => p.id === cliId);
+  const isCliMode = provider === "cli";
+  const hasEnvKey = !isCliMode && Boolean(config?.envKeys[provider]);
   const isLoopback = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(baseUrl.trim());
-  const keyConfigured = hasEnvKey || Boolean(apiKey.trim()) || isLoopback;
+  const readyToRun = isCliMode
+    ? Boolean(activeCliInfo ? activeCliInfo.available : availableClis.length > 0)
+    : (hasEnvKey || Boolean(apiKey.trim()) || isLoopback);
   const activeSession = sessions.find((s) => s.id === activeId);
   const nodes = config?.nodes ?? [];
   const onlineNodes = nodes.filter((n) => n.health === "online").length;
+  const allowedRoots = config?.allowedRoots ?? [];
+  const pillDisplay = isCliMode
+    ? (activeCliInfo?.label ?? cliId)
+    : model;
 
   return (
     <div className={`cw-app ${drawerOpen ? "cw-drawer-open" : ""}`}>
@@ -669,20 +744,15 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
             <span className="cw-thread-title">{activeSession?.title ?? "Synrex"}</span>
           </div>
           <div className="cw-topbar-right">
-            {nodeHint && (
-              <button type="button" className="cw-pill cw-node-pill" onClick={() => setSettingsOpen(true)}>
-                <span className="cw-dot ok" />
-                <span>{nodeHint}</span>
-              </button>
-            )}
             <button
               type="button"
-              className={`cw-pill ${keyConfigured ? "cw-pill-ok" : "cw-pill-warn"}`}
+              className={`cw-pill ${readyToRun ? "cw-pill-ok" : "cw-pill-warn"}`}
               onClick={() => setSettingsOpen(true)}
             >
-              <span className={`cw-dot ${keyConfigured ? "ok" : "warn"}`} />
-              <span className="cw-pill-model">{model}</span>
-              {!keyConfigured && <span className="cw-pill-tag">{t.setKeyPill}</span>}
+              <span className={`cw-dot ${readyToRun ? "ok" : "warn"}`} />
+              <span className="cw-pill-model">{pillDisplay}</span>
+              {isCliMode && readyToRun && <span className="cw-pill-tag">{t.cliTag}</span>}
+              {!readyToRun && <span className="cw-pill-tag">{t.setKeyPill}</span>}
             </button>
             <button
               type="button"
@@ -706,35 +776,38 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
               <section className="cw-hero">
                 <div className="cw-hero-logo">S</div>
                 <h1>{t.heroTitle}</h1>
-                <p className="cw-hero-sub">{t.heroSubtitle}</p>
+                <p className="cw-hero-sub">{isCliMode ? t.heroSubtitleCli : t.heroSubtitleApi}</p>
 
-                {nodes.length > 0 && (
+                {availableClis.length > 0 && (
                   <div className="cw-node-chips">
-                    <button
-                      type="button"
-                      className={`cw-chip ${!nodeHint ? "selected" : ""}`}
-                      onClick={() => setNodeHint("")}
-                    >
-                      {t.autoNode}
-                    </button>
-                    {nodes.map((node) => {
-                      const label = node.alias ?? node.id;
+                    {availableClis.map((cli) => {
+                      const active = isCliMode && cliId === cli.id;
                       return (
                         <button
-                          key={node.id}
+                          key={cli.id}
                           type="button"
-                          className={`cw-chip ${nodeHint === label ? "selected" : ""}`}
-                          onClick={() => setNodeHint(nodeHint === label ? "" : label)}
+                          className={`cw-chip ${active ? "selected" : ""}`}
+                          onClick={() => {
+                            setProvider("cli");
+                            setModel(cli.id);
+                          }}
                         >
-                          <span className={`cw-dot ${node.health === "online" ? "ok" : "bad"}`} />
-                          {label}
+                          <span className="cw-dot ok" />
+                          {cli.label}
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      className={`cw-chip ${!isCliMode ? "selected" : ""}`}
+                      onClick={() => setSettingsOpen(true)}
+                    >
+                      {t.tabApi}
+                    </button>
                   </div>
                 )}
 
-                {!keyConfigured && (
+                {!readyToRun && (
                   <div className="cw-setup-banner">
                     <span>{t.keyBanner}</span>
                     <button type="button" className="cw-setup-cta" onClick={() => setSettingsOpen(true)}>
@@ -866,8 +939,10 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
             )}
           </form>
           <div className="cw-dock-meta">
-            <span>{provider} · {model}</span>
-            {config?.tools?.length ? <span> · {t.toolsCount(config.tools.length)}</span> : null}
+            <span>{isCliMode ? `${pillDisplay} · ${t.cliTag}` : `${provider} · ${model}`}</span>
+            {isCliMode && (workspaceHint || allowedRoots[0]) ? (
+              <span> · {(workspaceHint || allowedRoots[0] || "").split("/").filter(Boolean).pop()}</span>
+            ) : null}
           </div>
         </div>
       </main>
@@ -878,105 +953,185 @@ export function CommandWorkbench({ locale, toggleLocale, onOpenOps, onLogout }: 
             <div className="cw-modal-head">
               <div>
                 <h2>{t.settingsTitle}</h2>
-                <p>{t.settingsSubtitle}</p>
+                <p>{isCliMode ? t.settingsSubtitleCli : t.settingsSubtitleApi}</p>
               </div>
               <button type="button" className="cw-icon-btn" onClick={() => void applyAndCloseSettings()} aria-label="Close">×</button>
             </div>
 
-            <div className="cw-presets">
-              {MODEL_PRESETS.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className={`cw-chip ${provider === preset.provider && model === preset.model ? "selected" : ""}`}
-                  onClick={() => {
-                    setProvider(preset.provider);
-                    setModel(preset.model);
-                    setBaseUrl(preset.baseUrl ?? "");
-                    const stored = loadStoredKey(preset.provider);
-                    if (stored) setApiKey(stored);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              ))}
+            <div className="cw-mode-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isCliMode}
+                className={`cw-mode-tab ${isCliMode ? "active" : ""}`}
+                onClick={() => {
+                  setProvider("cli");
+                  setModel(availableClis[0]?.id ?? "codex");
+                }}
+              >
+                {t.tabCli}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isCliMode}
+                className={`cw-mode-tab ${!isCliMode ? "active" : ""}`}
+                onClick={() => {
+                  if (provider === "cli") {
+                    setProvider("openai");
+                    setModel(config?.defaultModels.openai ?? "gpt-4.1");
+                    setApiKey(loadStoredKey("openai"));
+                  }
+                }}
+              >
+                {t.tabApi}
+              </button>
             </div>
 
-            <div className="cw-form-grid">
-              <label className="cw-field">
-                <span>{t.provider}</span>
-                <select
-                  value={provider}
-                  onChange={(e) => {
-                    const next = e.target.value as Provider;
-                    setProvider(next);
-                    if (config?.defaultModels[next]) setModel(config.defaultModels[next]);
-                    setApiKey(loadStoredKey(next));
-                  }}
-                >
-                  <option value="openai">OpenAI / Compatible</option>
-                  <option value="anthropic">Anthropic (Claude)</option>
-                  <option value="gemini">Google Gemini</option>
-                </select>
-              </label>
+            {isCliMode ? (
+              <div className="cw-form-grid">
+                <div className="cw-field cw-field-full">
+                  <span>{t.cliSelect}</span>
+                  {availableClis.length > 0 ? (
+                    <div className="cw-presets" style={{ marginBottom: 0 }}>
+                      {availableClis.map((cli) => (
+                        <button
+                          key={cli.id}
+                          type="button"
+                          className={`cw-chip ${cliId === cli.id ? "selected" : ""}`}
+                          onClick={() => setModel(cli.id)}
+                        >
+                          <span className="cw-dot ok" />
+                          {cli.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="cw-empty-hint" style={{ padding: "8px 0" }}>{t.cliNone}</p>
+                  )}
+                </div>
 
-              <label className="cw-field">
-                <span>{t.model}</span>
-                <input value={model} onChange={(e) => setModel(e.target.value)} />
-              </label>
+                <label className="cw-field cw-field-full">
+                  <span>{t.cliModelOverride}</span>
+                  <input
+                    value={modelOverride}
+                    onChange={(e) => setModel(formatCliSpec(cliId, e.target.value))}
+                    placeholder={activeCliInfo?.defaultModel || t.cliModelPlaceholder}
+                  />
+                </label>
 
-              <label className="cw-field cw-field-full">
-                <span>{t.baseUrl}</span>
-                <input
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder={t.baseUrlPlaceholder}
-                />
-              </label>
-
-              <label className="cw-field cw-field-full">
-                <span>
-                  {t.apiKey}
-                  {hasEnvKey && <em className="cw-env-ok"> · {t.keyReady}</em>}
-                </span>
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  onChange={(e) => {
-                    setApiKey(e.target.value);
-                    if (rememberKey) saveStoredKey(provider, e.target.value, true);
-                  }}
-                  placeholder={hasEnvKey ? t.apiKeyPlaceholderEnv : t.apiKeyPlaceholderReq}
-                />
-              </label>
-
-              <label className="cw-check cw-field-full">
-                <input
-                  type="checkbox"
-                  checked={rememberKey}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setRememberKey(next);
-                    saveRememberPref(next);
-                    saveStoredKey(provider, apiKey, next);
-                  }}
-                />
-                <span>{t.rememberKey}</span>
-              </label>
-
-              <label className="cw-field cw-field-full">
-                <span>{t.nodeHint}</span>
-                <select value={nodeHint} onChange={(e) => setNodeHint(e.target.value)}>
-                  <option value="">{t.autoNode}</option>
-                  {nodes.map((node) => (
-                    <option key={node.id} value={node.alias ?? node.id}>
-                      {(node.alias ?? node.id)} ({node.health})
-                    </option>
+                {allowedRoots.length > 0 && (
+                  <label className="cw-field cw-field-full">
+                    <span>{t.workspaceDir}</span>
+                    <select
+                      value={workspaceHint || allowedRoots[0]}
+                      onChange={(e) => setWorkspaceHint(e.target.value)}
+                    >
+                      {allowedRoots.map((root) => (
+                        <option key={root} value={root}>{root}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="cw-presets">
+                  {API_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`cw-chip ${provider === preset.provider && model === preset.model ? "selected" : ""}`}
+                      onClick={() => {
+                        setProvider(preset.provider);
+                        setModel(preset.model);
+                        setBaseUrl(preset.baseUrl ?? "");
+                        const stored = loadStoredKey(preset.provider);
+                        if (stored) setApiKey(stored);
+                      }}
+                    >
+                      {preset.label}
+                    </button>
                   ))}
-                </select>
-              </label>
-            </div>
+                </div>
+
+                <div className="cw-form-grid">
+                  <label className="cw-field">
+                    <span>{t.provider}</span>
+                    <select
+                      value={provider}
+                      onChange={(e) => {
+                        const next = e.target.value as Exclude<Provider, "cli">;
+                        setProvider(next);
+                        if (config?.defaultModels[next]) setModel(config.defaultModels[next]);
+                        setApiKey(loadStoredKey(next));
+                      }}
+                    >
+                      <option value="openai">OpenAI / Compatible</option>
+                      <option value="anthropic">Anthropic (Claude)</option>
+                      <option value="gemini">Google Gemini</option>
+                    </select>
+                  </label>
+
+                  <label className="cw-field">
+                    <span>{t.model}</span>
+                    <input value={model} onChange={(e) => setModel(e.target.value)} />
+                  </label>
+
+                  <label className="cw-field cw-field-full">
+                    <span>{t.baseUrl}</span>
+                    <input
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder={t.baseUrlPlaceholder}
+                    />
+                  </label>
+
+                  <label className="cw-field cw-field-full">
+                    <span>
+                      {t.apiKey}
+                      {hasEnvKey && <em className="cw-env-ok"> · {t.keyReady}</em>}
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={apiKey}
+                      onChange={(e) => {
+                        setApiKey(e.target.value);
+                        if (rememberKey) saveStoredKey(provider, e.target.value, true);
+                      }}
+                      placeholder={hasEnvKey ? t.apiKeyPlaceholderEnv : t.apiKeyPlaceholderReq}
+                    />
+                  </label>
+
+                  <label className="cw-check cw-field-full">
+                    <input
+                      type="checkbox"
+                      checked={rememberKey}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setRememberKey(next);
+                        saveRememberPref(next);
+                        saveStoredKey(provider, apiKey, next);
+                      }}
+                    />
+                    <span>{t.rememberKey}</span>
+                  </label>
+
+                  <label className="cw-field cw-field-full">
+                    <span>{t.nodeHint}</span>
+                    <select value={nodeHint} onChange={(e) => setNodeHint(e.target.value)}>
+                      <option value="">{t.autoNode}</option>
+                      {nodes.map((node) => (
+                        <option key={node.id} value={node.alias ?? node.id}>
+                          {(node.alias ?? node.id)} ({node.health})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </>
+            )}
 
             <div className="cw-modal-foot">
               <button type="button" className="cw-primary-btn" onClick={() => void applyAndCloseSettings()}>

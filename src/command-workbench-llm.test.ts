@@ -234,3 +234,52 @@ test("runCommandTurn emits ordered stream events, preserves bounded inline image
     /cancelled by operator/i,
   );
 });
+
+test("runCommandTurn runs keyless local CLI sessions and persists cliSessionId across turns", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "synrex-cmd-cli-"));
+  const store = new CommandWorkbenchStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+
+  const { invoker } = makeInvoker();
+  const seenSessions: Array<string | undefined> = [];
+  const events: CommandStreamEvent[] = [];
+  const cliRunner = {
+    listProviders: () => [{ id: "codex", label: "Codex CLI", available: true }],
+    defaultWorkspaceRoot: () => "/tmp/project",
+    allowedRoots: () => ["/tmp/project"],
+    run: async (input: { cliId: string; model?: string; prompt: string; cliSessionId?: string; onSessionId?: (id: string) => void; onProgress?: (l: string) => void }) => {
+      seenSessions.push(input.cliSessionId);
+      input.onSessionId?.("thread_codex_001");
+      input.onProgress?.("inspecting workspace");
+      return {
+        text: `CLI(${input.cliId}${input.model ? ":" + input.model : ""}) replied to: ${input.prompt}`,
+        cliSessionId: "thread_codex_001",
+      };
+    },
+  };
+
+  const session = store.createSession({ provider: "cli", model: "codex:gpt-5.4" });
+  const turn1 = await runCommandTurn({
+    session,
+    prompt: "Check git status",
+    systemInstructions: "",
+    executor: invoker,
+    cliRunner,
+    store,
+    onEvent: (ev) => events.push(ev),
+  });
+  assert.equal(turn1.session.cliSessionId, "thread_codex_001");
+  assert.equal(turn1.newMessages.at(-1)?.content, "CLI(codex:gpt-5.4) replied to: Check git status");
+  assert.ok(events.some((e) => e.type === "tool_started" && e.toolName.includes("inspecting workspace")));
+
+  const turn2 = await runCommandTurn({
+    session: turn1.session,
+    prompt: "Now run tests",
+    systemInstructions: "",
+    executor: invoker,
+    cliRunner,
+    store,
+  });
+  assert.deepEqual(seenSessions, [undefined, "thread_codex_001"]);
+  assert.equal(turn2.newMessages.at(-1)?.content, "CLI(codex:gpt-5.4) replied to: Now run tests");
+});
