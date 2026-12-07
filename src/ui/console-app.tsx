@@ -1090,48 +1090,77 @@ try{
   }
   if(auth===null) return <main className="boot">{s.booting}</main>;
   if(!auth) return <Login done={()=>void refresh()} locale={locale} toggleLocale={toggleLocale}/>;
+  if(view==="command") {
+    return <CommandWorkbench
+      locale={locale}
+      toggleLocale={toggleLocale}
+      onOpenOps={()=>setView("nodes")}
+      onLogout={()=>void logout()}
+    />;
+  }
   const meta=s.menus[view] ?? { title: view, caption: "" };
   const ageMs=clock-Date.parse(data?.generatedAt??"");
   const stale=!data||Boolean(data.snapshotStale)||data.sourceHealth?.available===false||!Number.isFinite(ageMs)||ageMs>45000||Boolean(error);
-  const directView = view === "command" || view === "enrollment" || view === "workspaces";
-  return <div className="shell"><aside className="sidebar"><div className="brand"><div className="brand-mark">S</div>
-<div><strong>SYNREX<span>.</span></strong><small>{s.brandSubtitle}</small></div></div>
-    <p className="sidebar-label">{s.workspaceSection}</p><nav aria-label="Synrex Navigation">
-      {menuDefs.map(item=><button key={item.id} className={`nav-item ${view===item.id?"active":""}`}
-        onClick={()=>setView(item.id)} aria-current={view===item.id?"page":undefined}>
-        <span className="nav-symbol">{item.symbol}</span>{s.menus[item.id]?.title ?? item.id}</button>)}</nav>
-    <div className="sidebar-bottom"><div className="owner"><span className="round-symbol">♙</span><div><strong>{s.ownerTitle}</strong><small>{s.ownerSubtitle}</small></div></div>
-      <button onClick={()=>void logout()}>{s.logout}</button></div>
-  </aside><main className="main"><header className="topbar"><span>Synrex Console <b>/</b> <strong>{meta.title}</strong></span>
-    <div>
-      <button type="button" className="lang-toggle" onClick={toggleLocale}>{locale==="en"?"中文":"EN"}</button>
-      <span className={`online-dot ${stale?"offline-dot":""}`}/> {stale?s.snapshotUnconfirmed:s.snapshotHealthy}
-      <button className="refresh" onClick={()=>void refresh(true)}>{loading?s.refreshing:s.refresh}</button>
-      <button type="button" className="refresh mob-logout" onClick={()=>void logout()}>{s.logout}</button>
-    </div>
-  </header><div className="content"><div className="heading"><p className="eyebrow">SYNREX OPERATIONS / {view.toUpperCase()}</p>
-    <h1>{view==="overview"?s.overviewHeading:meta.title}</h1>
-    <div className="heading-line"><p>{view==="overview"?s.overviewSubtitle:`${meta.caption} · ${s.realDataSuffix}`}</p>
-      <span>{s.updatedAt} {time(data?.generatedAt)} · {Number.isFinite(ageMs)?s.secondsAgo(Math.max(0,Math.round(ageMs/1000))):s.timeUnknown}</span></div></div>
-    {!directView&&stale&&<div className="error-banner" role="alert">{s.staleBanner}</div>}
-    {!directView&&data?.sourceHealth?.available===false&&<div className="error-banner" role="alert">
-      {s.sourceHealthBanner(data.sourceHealth.unavailable)}
-    </div>}
-    {!directView&&error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>{s.retry}</button></div>}
-    {view==="command"?<CommandWorkbench locale={locale}/>
-      :view==="enrollment"?<EnrollmentPage locale={locale}/>
-      :view==="workspaces"?<Workspaces/>
-      :data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
-      {view==="usage"&&<Usage d={data}/>}
-      {view==="workflows"&&<Workflows d={data}/>}
-      {view==="tasks"&&<Tasks d={data}/>}
-      {view==="nodes"&&<Nodes d={data}/>}
-      {view==="diagnostics"&&<Diagnostics d={data}/>}
-      {view==="correlation"&&<LegacyDiagnostics d={data} clockOffsetMs={clockOffsetMs} clockUncertaintyMs={clockUncertaintyMs}/>}
-      {view==="resources"&&<Resources d={data}/>}
-      {view==="memory"&&<Memory d={data}/>}</>:<Blank>{s.noData}</Blank>}
-    <footer className="content-footer">Synrex Console · {data?.service.release??s.offlineRelease} <span>{s.footerTagline}</span></footer>
-  </div></main></div>;
+  const directView = view === "enrollment" || view === "workspaces";
+  const primaryOps: View[] = ["nodes", "tasks", "workflows", "workspaces"];
+  const extraOps: View[] = ["overview", "enrollment", "usage", "diagnostics", "correlation", "resources", "memory"];
+  const isExtra = extraOps.includes(view);
+  return <div className="ops-shell">
+    <header className="ops-topbar">
+      <div className="ops-topbar-left">
+        <button type="button" className="ops-back-btn" onClick={()=>setView("command")}>
+          ← {s.menus.command?.title ?? "Command"}
+        </button>
+        <div className="ops-tabs" role="tablist" aria-label="Synrex Ops">
+          {primaryOps.map(id=><button key={id} type="button" role="tab" aria-selected={view===id}
+            className={`ops-tab ${view===id?"active":""}`} onClick={()=>setView(id)}>
+            {s.menus[id]?.title ?? id}
+          </button>)}
+          <select
+            className={`ops-more-select ${isExtra?"active":""}`}
+            aria-label={locale==="zh"?"更多运维视图":"More ops views"}
+            value={isExtra ? view : ""}
+            onChange={e=>{ if(e.target.value) setView(e.target.value as View); }}
+          >
+            <option value="">{locale==="zh"?"更多 ▾":"More ▾"}</option>
+            {extraOps.map(id=><option key={id} value={id}>{s.menus[id]?.title ?? id}</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="ops-topbar-right">
+        <span className={`online-dot ${stale?"offline-dot":""}`} title={stale?s.snapshotUnconfirmed:s.snapshotHealthy}/>
+        <button type="button" className="ops-util-btn" onClick={()=>void refresh(true)}>{loading?s.refreshing:s.refresh}</button>
+        <button type="button" className="ops-util-btn" onClick={toggleLocale}>{locale==="en"?"中文":"EN"}</button>
+        <button type="button" className="ops-util-btn" onClick={()=>void logout()}>{s.logout}</button>
+      </div>
+    </header>
+    <main className="ops-main">
+      <div className="ops-head">
+        <div>
+          <h1>{view==="overview"?s.overviewHeading:meta.title}</h1>
+          <p>{view==="overview"?s.overviewSubtitle:meta.caption}</p>
+        </div>
+        <span className="ops-stamp">{s.updatedAt} {time(data?.generatedAt)}</span>
+      </div>
+      {!directView&&stale&&<div className="error-banner" role="alert">{s.staleBanner}</div>}
+      {!directView&&data?.sourceHealth?.available===false&&<div className="error-banner" role="alert">
+        {s.sourceHealthBanner(data.sourceHealth.unavailable)}
+      </div>}
+      {!directView&&error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>{s.retry}</button></div>}
+      {view==="enrollment"?<EnrollmentPage locale={locale}/>
+        :view==="workspaces"?<Workspaces/>
+        :data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
+        {view==="usage"&&<Usage d={data}/>}
+        {view==="workflows"&&<Workflows d={data}/>}
+        {view==="tasks"&&<Tasks d={data}/>}
+        {view==="nodes"&&<Nodes d={data}/>}
+        {view==="diagnostics"&&<Diagnostics d={data}/>}
+        {view==="correlation"&&<LegacyDiagnostics d={data} clockOffsetMs={clockOffsetMs} clockUncertaintyMs={clockUncertaintyMs}/>}
+        {view==="resources"&&<Resources d={data}/>}
+        {view==="memory"&&<Memory d={data}/>}</>:<Blank>{s.noData}</Blank>}
+      <footer className="content-footer">Synrex · {data?.service.release??s.offlineRelease} <span>{s.footerTagline}</span></footer>
+    </main>
+  </div>;
 }
 const container=document.getElementById("app");
 if(container)createRoot(container).render(<App/>);

@@ -6,6 +6,9 @@ export function loadConsoleLocale(): ConsoleLocale {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "en" || saved === "zh") return saved;
+    if (typeof navigator !== "undefined" && /^zh\b/i.test(navigator.language || "")) {
+      return "zh";
+    }
   } catch {
     // Ignore restricted storage environments.
   }
