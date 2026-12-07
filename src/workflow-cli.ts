@@ -30,6 +30,7 @@ const checkpointInput = z.strictObject({
   }),
 });
 const workflowIdPattern = /^wf_[a-f0-9]{24}$/;
+const runIdPattern = /^wfr_[a-f0-9]{24}$/;
 
 export async function runWorkflowCommand(
   args: string[],
@@ -86,7 +87,22 @@ export async function runWorkflowCommand(
       })));
       return;
     }
-    throw new Error("Usage: devspace workflow list|show <wf_id>|create|checkpoint <wf_id> [--workspace <path>]; create/checkpoint accept JSON on stdin");
+    if (action === "runs") {
+      const includeTerminal = rest.includes("--all");
+      write(JSON.stringify({ runs: store.listRuns({ workspaceRoot: workspace, includeTerminal, limit: 30 }) }));
+      return;
+    }
+    if (action === "run-status" && rest.length === 1 && runIdPattern.test(rest[0]!)) {
+      const run = store.getRun(rest[0]!, workspace);
+      if (!run) throw new Error(`Workflow run ${rest[0]!} not found in ${workspace}`);
+      write(JSON.stringify({ run, leases: store.listResourceLeases().filter((l) => l.holderId === run.runId) }));
+      return;
+    }
+    if (action === "leases") {
+      write(JSON.stringify({ leases: store.listResourceLeases() }));
+      return;
+    }
+    throw new Error("Usage: devspace workflow list|show <wf_id>|create|checkpoint <wf_id>|runs [--all]|run-status <wfr_id>|leases [--workspace <path>]");
   } finally {
     store.close();
   }

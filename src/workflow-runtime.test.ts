@@ -1,0 +1,350 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { withCodingWorkflowStore } from "./coding-workflows.js";
+import { RuntimeEventNotifier, validateNotificationWebhookUrl } from "./event-notifier.js";
+import {
+  classifyProviderError,
+  evaluateScopeGuardrails,
+  mapRunStatusToMcpTask,
+  parseCriticVerdict,
+} from "./guarded-coding.js";
+import { WorkflowRuntime, type AgentExecutorPort } from "./workflow-runtime.js";
+
+function makeTempGitRepo(): { dir: string; stateDir: string; cleanup: () => void } {
+  const root = mkdtempSync(join(tmpdir(), "synrex-v21-test-"));
+  const repo = join(root, "repo");
+  const stateDir = join(root, "state");
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "config", "user.email", "test@synrex.local"], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "config", "user.name", "Synrex Test"], { stdio: "ignore" });
+  writeFileSync(join(repo, "app.ts"), "export const value = 1;\n", "utf8");
+  writeFileSync(join(repo, "app.test.ts"), "console.log('ok');\n", "utf8");
+  execFileSync("git", ["-C", repo, "add", "."], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "commit", "-m", "init"], { stdio: "ignore" });
+  return {
+    dir: repo,
+    stateDir,
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+test("persistent resource leases enforce capacity atomically, support renew/release, and reap expired crashes", () => {
+  const { stateDir, cleanup } = makeTempGitRepo();
+  try {
+    withCodingWorkflowStore(stateDir, (store) => {
+      const now = 1_700_000_000_000;
+      const lease1 = store.acquireResourceLease({
+        resourceKey: "node:4090:gpu",
+        holderId: "wfr_holder_a",
+        nodeId: "4090",
+        capacity: 1,
+        ttlMs: 10_000,
+        now,
+      });
+      assert.equal(lease1.resourceKey, "node:4090:gpu");
+      assert.throws(
+        () => store.acquireResourceLease({
+          resourceKey: "node:4090:gpu",
+          holderId: "wfr_holder_b",
+          capacity: 1,
+          ttlMs: 10_000,
+          now: now + 1_000,
+        }),
+        /Resource lease busy/,
+      );
+      // Re-acquiring by same holder is idempotent & renews TTL
+      const renewed = store.acquireResourceLease({
+        resourceKey: "node:4090:gpu",
+        holderId: "wfr_holder_a",
+        capacity: 1,
+        ttlMs: 10_000,
+        now: now + 5_000,
+      });
+      assert.equal(renewed.leaseId, lease1.leaseId);
+      // After TTL expiry (simulated crash), another holder can acquire cleanly
+      const lease2 = store.acquireResourceLease({
+        resourceKey: "node:4090:gpu",
+        holderId: "wfr_holder_b",
+        capacity: 1,
+        ttlMs: 10_000,
+        now: now + 20_000,
+      });
+      assert.notEqual(lease2.leaseId, lease1.leaseId);
+      assert.equal(store.releaseResourceLease(lease2.leaseId, "wfr_holder_b"), true);
+      assert.equal(store.listResourceLeases({ resourceKey: "node:4090:gpu", now: now + 21_000 }).length, 0);
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test("guarded-coding enforces scope allowlist, test-tampering guard, and strict BLOCK vs NIT critic parsing", () => {
+  const { dir, cleanup } = makeTempGitRepo();
+  try {
+    writeFileSync(join(dir, "app.ts"), "export const value = 2;\n", "utf8");
+    writeFileSync(join(dir, "app.test.ts"), "console.log('tampered');\n", "utf8");
+    writeFileSync(join(dir, "outside.ts"), "export const rogue = true;\n", "utf8");
+
+    const evalResult = evaluateScopeGuardrails(dir, {
+      allowedPaths: ["app.ts"],
+      allowTestEdits: false,
+      maxDiffFiles: 8,
+      maxDiffLines: 300,
+    });
+    assert.equal(evalResult.ok, false);
+    assert.equal(evalResult.riskLevel, "high");
+    assert.ok(evalResult.violations.some((v) => v.includes("outside allowedPaths")));
+    assert.ok(evalResult.violations.some((v) => v.includes("Test tampering guard")));
+
+    // Anti-bike-shedding: BLOCK without valid category or file evidence is downgraded to NIT
+    const nitOnly = parseCriticVerdict(JSON.stringify({
+      decision: "BLOCK",
+      summary: "Style preferences only",
+      findings: [
+        { severity: "BLOCK", category: "style_preference", file: "app.ts", message: "Prefer single quotes" },
+        { severity: "BLOCK", category: "real_defect", message: "Missing file evidence" },
+      ],
+    }));
+    assert.equal(nitOnly.decision, "PASS");
+    assert.equal(nitOnly.blockingFindings.length, 0);
+    assert.equal(nitOnly.nits.length, 2);
+
+    // Real hard defect with category + file evidence blocks cleanly
+    const hardBlock = parseCriticVerdict(JSON.stringify({
+      decision: "BLOCK",
+      summary: "Found real bug",
+      findings: [
+        { severity: "BLOCK", category: "anti_cheat", file: "app.ts", line: 1, message: "Hardcoded test bypass" },
+      ],
+    }));
+    assert.equal(hardBlock.decision, "BLOCK");
+    assert.equal(hardBlock.blockingFindings.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test("WorkflowRuntime runs guarded-coding with heterogeneous Worker != Critic rework loop, approval gate, and notifications", async () => {
+  const { dir, stateDir, cleanup } = makeTempGitRepo();
+  const sentNotifications: Array<Record<string, unknown>> = [];
+  const notifier = new RuntimeEventNotifier(
+    { enabled: true, webhookUrl: "http://127.0.0.1:19999/hook" },
+    {
+      fetchImpl: (async (_url, init) => {
+        sentNotifications.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Response("ok", { status: 200 });
+      }) as typeof fetch,
+    },
+  );
+
+  let workerCalls = 0;
+  let criticCalls = 0;
+  const mockAgent: AgentExecutorPort = {
+    async run(request) {
+      if (request.target === "codex") {
+        workerCalls += 1;
+        writeFileSync(join(dir, "app.ts"), `export const value = ${workerCalls === 1 ? 999 : 42};\n`, "utf8");
+        return { status: "completed", agentId: `agt_w${workerCalls}`, responseText: `Worker edit #${workerCalls}` };
+      }
+      if (request.target === "claude") {
+        criticCalls += 1;
+        assert.equal(request.writeMode, "read_only");
+        if (criticCalls === 1) {
+          return {
+            status: "completed",
+            agentId: "agt_c1",
+            responseText: JSON.stringify({
+              decision: "BLOCK",
+              summary: "Wrong constant",
+              findings: [{ severity: "BLOCK", category: "real_defect", file: "app.ts", line: 1, message: "Must set value=42" }],
+            }),
+          };
+        }
+        return {
+          status: "completed",
+          agentId: "agt_c2",
+          responseText: JSON.stringify({
+            decision: "PASS",
+            summary: "Verified clean fix",
+            findings: [{ severity: "NIT", file: "app.ts", message: "Consider adding JSDoc" }],
+          }),
+        };
+      }
+      throw new Error(`Unexpected target ${request.target}`);
+    },
+  };
+
+  const runtime = new WorkflowRuntime({
+    stateDir,
+    agentExecutor: mockAgent,
+    notifier,
+    architectureChecker: async () => ({ ok: true, errors: [] }),
+  });
+
+  try {
+    const started = runtime.startRun({
+      workspaceRoot: dir,
+      workspaceId: "ws_v21_test",
+      nodeAlias: "swy1",
+      goal: "Update app.ts constant to 42",
+      acceptanceCriteria: ["Run node check"],
+      policy: "guarded-coding",
+      guardrails: { allowedPaths: ["app.ts"], allowTestEdits: false, criticTarget: "claude" },
+      steps: [
+        { id: "edit", kind: "agent", target: "codex", prompt: "Set value=42 in app.ts" },
+        { id: "verify", kind: "verify", command: "node -e \"process.exit(0)\"" },
+        { id: "critic", kind: "review", workerTarget: "codex", criticTarget: "claude" },
+        { id: "approve_release", kind: "approval", governanceTier: "L2", approvalReason: "Approve merge to main" },
+        { id: "final_cmd", kind: "command", command: "echo merged" },
+      ],
+    });
+
+    const paused = await runtime.waitForSettled(started.runId, 10_000);
+    assert.equal(paused.status, "input_required");
+    assert.equal(paused.pendingApproval?.tier, "L2");
+    assert.equal(workerCalls, 2, "Worker should rework once after Critic BLOCK");
+    assert.equal(criticCalls, 2, "Critic should pass on round 2");
+    assert.equal(sentNotifications.at(-1)?.event, "input_required");
+
+    // Approve from a different session — must resume at final_cmd without replaying worker!
+    runtime.approveRun(started.runId, "approve", "Looks good", dir);
+    const finished = await runtime.waitForSettled(started.runId, 10_000);
+    assert.equal(finished.status, "completed");
+    assert.equal(workerCalls, 2, "Approved run must NOT replay completed agent steps");
+    assert.equal(sentNotifications.at(-1)?.event, "completed");
+
+    const view = runtime.getRunStatus(started.runId, dir);
+    assert.equal(view.mcpTaskStatus, "completed");
+    assert.equal(view.mcpIsError, false);
+    assert.equal(view.deliveryCard.critic.status, "passed");
+    assert.equal(view.deliveryCard.critic.nitCount, 1);
+  } finally {
+    await runtime.close();
+    cleanup();
+  }
+});
+
+test("WorkflowRuntime handles rate-limit waiting auto-resume, monotonic failure fuse, and startup crash reconciliation", async () => {
+  const { dir, stateDir, cleanup } = makeTempGitRepo();
+  let attempts = 0;
+  const mockAgent: AgentExecutorPort = {
+    async run(request) {
+      if (request.target === "rate-limited-cli") {
+        attempts += 1;
+        if (attempts === 1) {
+          return { status: "failed", responseText: "", error: "HTTP 429 rate limit exceeded, retry in 1s" };
+        }
+        return { status: "completed", agentId: "agt_rl2", responseText: "Recovered after rate limit" };
+      }
+      return { status: "completed", agentId: "agt_repeat", responseText: "Did edit" };
+    },
+  };
+
+  const runtime = new WorkflowRuntime({
+    stateDir,
+    agentExecutor: mockAgent,
+    architectureChecker: async () => ({ ok: true, errors: [] }),
+  });
+
+  try {
+    // 1. Rate-limit error classification + MCP business-failure mapping
+    assert.equal(classifyProviderError("HTTP 429 rate limit exceeded, try again in 2m").kind, "rate_limited");
+    assert.equal(classifyProviderError("401 Unauthorized: token expired").kind, "auth_expired");
+    assert.deepEqual(mapRunStatusToMcpTask("failed"), { mcpTaskStatus: "completed", mcpIsError: true });
+    assert.deepEqual(mapRunStatusToMcpTask("waiting"), { mcpTaskStatus: "working", mcpIsError: false });
+    assert.throws(() => validateNotificationWebhookUrl("http://evil.example.com/hook"));
+
+    // 2. Monotonic convergence fuse stops repeated identical failures immediately
+    const fuseRun = runtime.startRun({
+      workspaceRoot: dir,
+      goal: "Test monotonic fuse",
+      acceptanceCriteria: ["Verify passes"],
+      policy: "guarded-coding",
+      budget: { maxReworkRounds: 5, maxConsecutiveFailures: 5 },
+      steps: [
+        { id: "edit", kind: "agent", target: "codex" },
+        { id: "fail_verify", kind: "verify", command: "node -e \"console.error('EXACT_SAME_ERR'); process.exit(1)\"" },
+      ],
+    });
+    const fused = await runtime.waitForSettled(fuseRun.runId, 10_000);
+    assert.equal(fused.status, "input_required");
+    assert.match(fused.pendingApproval?.reason ?? "", /Monotonic convergence fuse/);
+    assert.equal(fused.reworkRounds, 1, "Must stop immediately on second identical error signature");
+
+    // 3. Startup crash reconciliation fails closed on interrupted working runs without durable taskId
+    const interrupted = withCodingWorkflowStore(stateDir, (store) => {
+      const wf = store.create(dir, {
+        title: "Crash test",
+        goal: "Survive restart fail-closed",
+        acceptanceCriteria: ["Verified"],
+        constraints: [],
+      });
+      return store.createRun({
+        workflowId: wf.workflowId,
+        workspaceRoot: dir,
+        policy: "guarded-coding",
+        steps: [{ id: "edit", kind: "agent", target: "codex" }],
+        budget: { maxWallMs: 60_000, maxReworkRounds: 1, maxConsecutiveFailures: 2, maxAgentTurns: 4 },
+      });
+    });
+    const reconciled = runtime.reconcileOnStartup();
+    assert.ok(reconciled.some((r) => r.runId === interrupted.runId && r.status === "input_required"));
+  } finally {
+    await runtime.close();
+    cleanup();
+  }
+});
+
+test("WorkflowRuntime queues concurrent GPU runs cleanly behind persistent resource leases", async () => {
+  const { dir, stateDir, cleanup } = makeTempGitRepo();
+  const timeline: string[] = [];
+  const runtime = new WorkflowRuntime({
+    stateDir,
+    resourceRetryMs: 250,
+    leaseTtlMs: 10_000,
+    commandExecutor: {
+      async run(req) {
+        timeline.push(`start:${req.command}`);
+        await new Promise((r) => setTimeout(r, 350));
+        timeline.push(`end:${req.command}`);
+        return { exitCode: 0, output: "ok" };
+      },
+    },
+  });
+
+  try {
+    const runA = runtime.startRun({
+      workspaceRoot: dir,
+      nodeAlias: "4090",
+      goal: "Sim A",
+      acceptanceCriteria: ["Sim A finished"],
+      policy: "research-iteration",
+      steps: [{ id: "sim_a", kind: "command", command: "sim_a", resourceKey: "node:4090:gpu", resourceCapacity: 1 }],
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    const runB = runtime.startRun({
+      workspaceRoot: dir,
+      nodeAlias: "4090",
+      goal: "Sim B",
+      acceptanceCriteria: ["Sim B finished"],
+      policy: "research-iteration",
+      steps: [{ id: "sim_b", kind: "command", command: "sim_b", resourceKey: "node:4090:gpu", resourceCapacity: 1 }],
+    });
+
+    const [doneA, doneB] = await Promise.all([
+      runtime.waitForSettled(runA.runId, 10_000),
+      runtime.waitForSettled(runB.runId, 10_000),
+    ]);
+    assert.equal(doneA.status, "completed");
+    assert.equal(doneB.status, "completed");
+    assert.deepEqual(timeline, ["start:sim_a", "end:sim_a", "start:sim_b", "end:sim_b"],
+      "GPU runs must serialize cleanly without overlapping");
+  } finally {
+    await runtime.close();
+    cleanup();
+  }
+});

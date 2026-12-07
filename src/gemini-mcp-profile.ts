@@ -35,6 +35,7 @@ const GEMINI_TOOL_INTENTS: Record<string, string> = {
   workflow_open: "Track the original goal and acceptance criteria of substantial multi-step work, or resume an existing workflow; do not create a workflow for simple reads.",
   workflow_status: "Recover an existing workflow and inspect its progress, checkpoints and remaining work.",
   workflow_checkpoint: "Record verified progress or completion against the original acceptance criteria, not merely a plan or a partial result.",
+  workflow_run: "Start, inspect, approve, cancel, or list persistent server-owned async workflow runs (command/agent/verify/review/approval) and resource leases across disconnected chats.",
 };
 
 export function geminiToolDescription(name: string, value: string): string {

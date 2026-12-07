@@ -780,8 +780,8 @@ test("codex tool surface stays compact without dropping capabilities", async (t)
   // Explicit workflow IDs, observed goal evidence, the host-management output
   // schema and the continuity UI add bounded optional fields;
   // Keep the surface compact while allowing one bounded external-MCP proxy
-  // entry point without flattening every remote tool into the host schema.
-  assert.ok(totalBytes <= 24_200, `Codex+Serena+workflow tool schema grew to ${totalBytes} bytes`);
+  // (`mcp_mount`) and one compact async workflow runtime entry point (`workflow_run`).
+  assert.ok(totalBytes <= 25_000, `Codex+Serena+workflow tool schema grew to ${totalBytes} bytes`);
   const opened = structuredContent(await callOpen(context.client, context.project));
   const semanticResponse = await context.client.callTool({
     name: "semantic_code",

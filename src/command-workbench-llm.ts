@@ -27,6 +27,7 @@ export interface CommandTurnInput {
   prompt: string;
   apiKey?: string;
   maxSteps?: number;
+  maxWallMs?: number;
   systemInstructions: string;
   executor: CommandToolExecutor;
   store: CommandWorkbenchStore;
@@ -51,7 +52,8 @@ const MAX_TOOL_OUTPUT_CHARS = 14_000;
 const MAX_INLINE_IMAGES = 3;
 const MAX_INLINE_IMAGE_BASE64_CHARS = 350_000;
 const DEFAULT_MAX_STEPS = 8;
-const HARD_MAX_STEPS = 12;
+const HARD_MAX_STEPS = 32;
+const DEFAULT_MAX_WALL_MS = 15 * 60_000;
 
 export function resolveEnvApiKey(provider: CommandProvider, env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (provider === "anthropic") return env.ANTHROPIC_API_KEY?.trim() || env.SYNREX_COMMAND_API_KEY?.trim() || undefined;
@@ -464,6 +466,8 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
     throw new Error(`Missing API key for provider "${input.session.provider}". Provide one in the Workbench or configure the server environment variable.`);
   }
   const maxSteps = Math.max(1, Math.min(HARD_MAX_STEPS, Math.trunc(input.maxSteps ?? DEFAULT_MAX_STEPS)));
+  const maxWallMs = Math.max(10_000, Math.min(2 * 60 * 60_000, Math.trunc(input.maxWallMs ?? DEFAULT_MAX_WALL_MS)));
+  const startedAt = Date.now();
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const tools = input.executor.toolDefinitions();
   const systemPrompt = buildSystemPrompt(input.session, input.systemInstructions);
@@ -489,6 +493,18 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
   let stoppedByLimit = false;
   while (steps < maxSteps) {
     if (input.signal?.aborted) throw new Error("Turn cancelled by operator.");
+    if (Date.now() - startedAt > maxWallMs) {
+      stoppedByLimit = true;
+      const wallMsg = input.store.appendMessage({
+        sessionId: session.id,
+        role: "assistant",
+        content: `Reached the turn wall-clock budget (${Math.round(maxWallMs / 1000)}s). Inspect the receipts above or send a follow-up message to continue.`,
+      });
+      newMessages.push(wallMsg);
+      history.push(wallMsg);
+      input.onEvent?.({ type: "assistant_message", message: wallMsg });
+      break;
+    }
     steps += 1;
     input.onEvent?.({ type: "step_started", step: steps, maxSteps });
     const turn = input.session.provider === "anthropic"

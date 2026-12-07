@@ -76,6 +76,9 @@ import { geminiServerInstructions, withGeminiMcpProfile } from "./gemini-mcp-pro
 import { createWorkspaceStore } from "./workspace-store.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
+import { RuntimeEventNotifier } from "./event-notifier.js";
+import { WorkflowRuntime } from "./workflow-runtime.js";
+import { LocalSubagentExecutor } from "./workflow-agent-executor.js";
 import { workspaceRecoveryHint } from "./workspace-recovery.js";
 import { createOptionalProjectMemoryPort } from "./memhub-memory-adapter.js";
 import { McpMountManager } from "./mcp-mount-manager.js";
@@ -421,6 +424,8 @@ function registerMcpSurface(
   semantic?: SerenaSemanticManager,
   usageRecorder?: UsageTrafficRecorder,
   mcpMountManager?: McpMountManager,
+  workflowRuntime?: WorkflowRuntime,
+  nodeAlias?: string,
 ): void {
   const learning = new LearningStore(config.stateDir);
   const registrationTarget = withTrackedToolHandlers(
@@ -973,6 +978,8 @@ function registerMcpSurface(
     stateDir: config.stateDir,
     durableTasks,
     processSessions,
+    workflowRuntime,
+    nodeAlias,
     memory: createOptionalProjectMemoryPort(),
     uiEnabled: config.uiEnabled,
   });
@@ -1267,7 +1274,7 @@ async function recordLearningToolCall(
   // stores and are not evidence of successful engineering work. Skipping them
   // also avoids unnecessary SQLite writes on high-frequency status checks.
   if (["open_workspace", "project", "task_get", "task_wait", "process_status",
-    "workflow_open", "workflow_status", "workflow_checkpoint", "mcp_mount"].includes(toolName)) return;
+    "workflow_open", "workflow_status", "workflow_checkpoint", "workflow_run", "mcp_mount"].includes(toolName)) return;
   // Polling and inspecting stored evidence are meta-operations, not new
   // learning episodes. Recording these would recursively pollute recall and
   // bury the real engineering history behind the agent's own status checks.
@@ -1355,6 +1362,14 @@ export function createServer(
     semanticAvailable: semantic.available,
     durableTasksAvailable: durableTasks.available,
   }));
+  const eventNotifier = new RuntimeEventNotifier(config.notifications ?? {});
+  const workflowRuntime = new WorkflowRuntime({
+    stateDir: config.stateDir,
+    durableTasks,
+    agentExecutor: new LocalSubagentExecutor(config),
+    notifier: eventNotifier,
+  });
+  workflowRuntime.reconcileOnStartup();
   const toolActivities = new ToolActivityTracker();
   const stopRuntimeSampler = startRuntimeSampler(diagnostics, () => toolActivities.activeCount);
   const linkHub = hostsDirectory(config.cluster.role)
@@ -1405,6 +1420,8 @@ export function createServer(
       semantic,
       usageRecorder,
       mcpMountManager,
+      workflowRuntime,
+      localNode.alias ?? localNode.id,
     );
   });
   const toolInvoker = new ToolInvoker();
@@ -1524,6 +1541,7 @@ export function createServer(
       })),
       systemInstructions: serverInstructions(config, modernToolSurface),
     },
+    workflowRuntime,
   });
 
   app.use(
@@ -1659,6 +1677,7 @@ export function createServer(
             error: error instanceof Error ? error.message : String(error),
           });
         }
+        await workflowRuntime.close();
         await toolActivities.waitForIdle();
         await nodeWorker?.close();
         healthMonitor?.stop();

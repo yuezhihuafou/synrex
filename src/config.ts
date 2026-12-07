@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { ClusterRole } from "./multinode/topology.js";
-import type { McpConfig, ToolMode } from "./config-schema.js";
+import type { McpConfig, NotificationsConfig, ToolMode } from "./config-schema.js";
 import { expandHomePath } from "./roots.js";
 import type { LoggingConfig } from "./logger.js";
 import type { OAuthConfig } from "./oauth-provider.js";
@@ -44,6 +44,7 @@ export interface ServerConfig {
   };
   toolMode: ToolMode;
   mcp: McpConfig;
+  notifications?: NotificationsConfig & { authHeader?: string };
   taskContinuity?: { enabled: boolean };
   uiEnabled: boolean;
   stateDir: string;
@@ -105,6 +106,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     },
     toolMode: stored.tools.mode,
     mcp: stored.mcp,
+    notifications: {
+      ...stored.notifications,
+      enabled: stored.notifications.enabled || Boolean(env.SYNREX_NOTIFY_WEBHOOK_URL?.trim()),
+      webhookUrl: env.SYNREX_NOTIFY_WEBHOOK_URL?.trim() || stored.notifications.webhookUrl,
+      authHeader: env.SYNREX_NOTIFY_AUTH_HEADER?.trim() || undefined,
+    },
     taskContinuity: stored.taskContinuity,
     uiEnabled: stored.ui.enabled,
     stateDir: normalizePath(stored.storage.stateDir),

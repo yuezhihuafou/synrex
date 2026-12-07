@@ -5,6 +5,7 @@ import type { WorkspaceRegistry } from "./workspaces.js";
 import { withCodingWorkflowStore, type CodingWorkflowCheckpoint, type CodingWorkflow, type WorkflowExecutionEvidence } from "./coding-workflows.js";
 import type { DurableTaskManager } from "./durable-tasks.js";
 import type { ProcessSessionManager } from "./process-sessions.js";
+import type { WorkflowRuntime } from "./workflow-runtime.js";
 import { LearningStore } from "./learning-store.js";
 import { buildCodingWorkflowHandoff, type WorkflowAgentEvidence } from "./coding-workflow-handoff.js";
 import { LocalAgentStore } from "./local-agent-store.js";
@@ -108,6 +109,8 @@ export function registerCodingWorkflowTools(input: {
   stateDir: string;
   durableTasks?: Pick<DurableTaskManager, "get" | "available">;
   processSessions?: Pick<ProcessSessionManager, "status">;
+  workflowRuntime?: WorkflowRuntime;
+  nodeAlias?: string;
   memory?: ProjectMemoryPort;
   uiEnabled?: boolean;
 }): void {
@@ -351,6 +354,197 @@ export function registerCodingWorkflowTools(input: {
       content: [textBlock(`Saved ${result.workflowId} revision ${result.revision}, status ${result.status}. Next: ${result.checkpoint.nextSteps.join("; ") || "none"}.`
         + "\n" + continuityHint(result, goal))],
       structuredContent: { ...result, continuity: goal },
+    };
+  });
+
+  const runIdSchema = z.string().regex(/^wfr_[a-f0-9]{24}$/);
+  const stepSpecSchema = z.object({
+    id: z.string().regex(/^[a-zA-Z0-9._:-]{1,64}$/),
+    kind: z.enum(["command", "agent", "verify", "review", "approval"]),
+    title: z.string().trim().min(1).max(300).optional(),
+    command: z.string().trim().min(1).max(4000).optional(),
+    workingDirectory: z.string().trim().min(1).max(512).optional(),
+    target: z.string().trim().min(1).max(128).optional(),
+    prompt: z.string().trim().min(1).max(16_000).optional(),
+    model: z.string().trim().min(1).max(128).optional(),
+    effort: z.string().trim().min(1).max(64).optional(),
+    writeMode: z.enum(["workspace_write", "read_only"]).optional(),
+    criticTarget: z.string().trim().min(1).max(128).optional(),
+    workerTarget: z.string().trim().min(1).max(128).optional(),
+    approvalReason: z.string().trim().min(1).max(600).optional(),
+    governanceTier: z.enum(["L0", "L1", "L2", "L3"]).optional(),
+    resourceKey: z.string().regex(/^[a-zA-Z0-9._:/-]{1,160}$/).optional(),
+    resourceCapacity: z.number().int().min(1).max(64).optional(),
+    timeoutMs: z.number().int().min(1_000).max(24 * 60 * 60_000).optional(),
+  });
+  const startSpecSchema = z.object({
+    workflowId: workflowId.optional(),
+    title: shortText.optional(),
+    goal: shortText.optional(),
+    acceptanceCriteria: items.optional(),
+    constraints: items.optional(),
+    policy: z.enum(["direct", "guarded-coding", "research-iteration", "custom"]).optional(),
+    steps: z.array(stepSpecSchema).min(1).max(32),
+    budget: z.object({
+      maxWallMs: z.number().int().min(10_000).max(48 * 60 * 60_000).optional(),
+      maxReworkRounds: z.number().int().min(0).max(20).optional(),
+      maxConsecutiveFailures: z.number().int().min(1).max(20).optional(),
+      maxAgentTurns: z.number().int().min(1).max(100).optional(),
+    }).optional(),
+    guardrails: z.object({
+      allowedPaths: z.array(z.string().trim().min(1).max(512)).max(64).optional(),
+      maxDiffFiles: z.number().int().min(1).max(500).optional(),
+      maxDiffLines: z.number().int().min(1).max(50_000).optional(),
+      allowTestEdits: z.boolean().optional(),
+      enforceArchitecture: z.boolean().optional(),
+      riskAdaptiveReview: z.boolean().optional(),
+      criticTarget: z.string().trim().min(1).max(128).optional(),
+    }).optional(),
+  });
+  const leaseSpecSchema = z.object({
+    op: z.enum(["list", "acquire", "renew", "release"]).default("list"),
+    resourceKey: z.string().regex(/^[a-zA-Z0-9._:/-]{1,160}$/).optional(),
+    holderId: z.string().regex(/^[a-zA-Z0-9._:-]{1,128}$/).optional(),
+    leaseId: z.string().regex(/^rl_[a-f0-9]{24}$/).optional(),
+    capacity: z.number().int().min(1).max(64).optional(),
+    ttlMs: z.number().int().min(5_000).max(4 * 60 * 60_000).optional(),
+  });
+
+  // Compact schema keeps model context budget small while validating full
+  // start/lease payloads strictly inside the handler.
+  server.registerTool("workflow_run", {
+    title: "Async workflow runtime",
+    description: "Manage detached workflow runs and resource leases.",
+    inputSchema: {
+      workspaceId: z.string(),
+      action: z.enum(["start", "status", "approve", "cancel", "list", "lease"]),
+      runId: runIdSchema.optional(),
+      decision: z.enum(["approve", "reject"]).optional(),
+      note: z.string().trim().max(1000).optional(),
+      payload: z.record(z.string(), z.unknown()).optional()
+        .describe("Options for start/list/lease."),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false },
+  }, async (args) => {
+    const workspace = await workspaces.getWorkspace(args.workspaceId);
+    const payload = args.payload ?? {};
+    if (args.action === "lease") {
+      const parsed = leaseSpecSchema.parse(payload);
+      const op = parsed.op;
+      const result = withCodingWorkflowStore(stateDir, (store) => {
+        if (op === "list") {
+          return { action: "lease", leaseOp: op, leases: store.listResourceLeases({ resourceKey: parsed.resourceKey }) };
+        }
+        if (op === "acquire") {
+          if (!parsed.resourceKey || !parsed.holderId) throw new Error("lease acquire requires resourceKey and holderId.");
+          return {
+            action: "lease",
+            leaseOp: op,
+            lease: store.acquireResourceLease({
+              resourceKey: parsed.resourceKey,
+              holderId: parsed.holderId,
+              nodeId: input.nodeAlias,
+              capacity: parsed.capacity,
+              ttlMs: parsed.ttlMs,
+            }),
+          };
+        }
+        if (op === "renew") {
+          if (!parsed.leaseId || !parsed.holderId) throw new Error("lease renew requires leaseId and holderId.");
+          return {
+            action: "lease",
+            leaseOp: op,
+            lease: store.renewResourceLease(parsed.leaseId, parsed.holderId, parsed.ttlMs),
+          };
+        }
+        if (!parsed.leaseId) throw new Error("lease release requires leaseId.");
+        return {
+          action: "lease",
+          leaseOp: op,
+          released: store.releaseResourceLease(parsed.leaseId, parsed.holderId),
+        };
+      });
+      return { content: [textBlock(JSON.stringify(result))], structuredContent: result };
+    }
+
+    const runtime = input.workflowRuntime;
+    if (!runtime) {
+      throw new Error("Persistent WorkflowRuntime is unavailable on this Synrex server instance.");
+    }
+
+    if (args.action === "start") {
+      const parsed = startSpecSchema.parse(payload);
+      const run = runtime.startRun({
+        workflowId: parsed.workflowId,
+        workspaceRoot: workspace.root,
+        workspaceId: args.workspaceId,
+        nodeAlias: input.nodeAlias,
+        title: parsed.title,
+        goal: parsed.goal,
+        acceptanceCriteria: parsed.acceptanceCriteria,
+        constraints: parsed.constraints,
+        policy: parsed.policy,
+        steps: parsed.steps,
+        budget: parsed.budget,
+        guardrails: parsed.guardrails,
+      });
+      const text = `Started persistent workflow run ${run.runId} (workflow=${run.workflowId}, policy=${run.policy}, status=${run.status}, steps=${run.steps.length}). You may disconnect; inspect anytime via workflow_run(action="status", runId="${run.runId}").`;
+      return {
+        content: [textBlock(text)],
+        structuredContent: { run, mcpTaskStatus: "working" },
+      };
+    }
+
+    if (args.action === "status") {
+      if (!args.runId) throw new Error("workflow_run action=status requires runId.");
+      const view = runtime.getRunStatus(args.runId, workspace.root);
+      const card = view.deliveryCard;
+      const summaryText = [
+        `Run ${view.run.runId} | status=${view.run.status} (mcp=${view.mcpTaskStatus}${view.mcpIsError ? ", isError=true" : ""}) | policy=${view.run.policy}`,
+        `Step ${Math.min(view.run.currentStepIndex + 1, view.run.steps.length)}/${view.run.steps.length} | rework=${view.run.reworkRounds}/${view.run.budget.maxReworkRounds} | risk=${card.riskLevel}`,
+        `Goal (${card.verification.goalStatus}): ${card.goal.slice(0, 160)}`,
+        `Diff: ${card.diff.changedFiles.length} file(s), +${card.diff.addedLines}/-${card.diff.deletedLines}`,
+        `Critic: ${card.critic.status}${card.critic.target ? ` (${card.critic.target})` : ""} | blocks=${card.critic.blockingCount} nits=${card.critic.nitCount}`,
+        `Next: ${card.nextAction}`,
+      ].join("\n");
+      return {
+        content: [textBlock(summaryText)],
+        structuredContent: view as unknown as Record<string, unknown>,
+      };
+    }
+
+    if (args.action === "approve") {
+      if (!args.runId) throw new Error("workflow_run action=approve requires runId.");
+      const run = runtime.approveRun(args.runId, args.decision ?? "approve", args.note, workspace.root);
+      return {
+        content: [textBlock(`Run ${run.runId} updated to status=${run.status}: ${run.summary ?? ""}`)],
+        structuredContent: { run },
+      };
+    }
+
+    if (args.action === "cancel") {
+      if (!args.runId) throw new Error("workflow_run action=cancel requires runId.");
+      const run = runtime.cancelRun(args.runId, args.note ?? "Cancelled via MCP.", workspace.root);
+      return {
+        content: [textBlock(`Cancelled run ${run.runId} (status=${run.status}).`)],
+        structuredContent: { run },
+      };
+    }
+
+    const listWfId = typeof payload.workflowId === "string" ? workflowId.parse(payload.workflowId) : undefined;
+    const includeTerminal = payload.includeTerminal === true;
+    const runs = runtime.listRuns({
+      workspaceRoot: workspace.root,
+      workflowId: listWfId,
+      includeTerminal,
+      limit: 25,
+    });
+    const text = runs.length
+      ? runs.map((r) => `${r.runId} [${r.status}] policy=${r.policy} step=${r.currentStepIndex}/${r.steps.length} wf=${r.workflowId}: ${(r.summary ?? "").slice(0, 100)}`).join("\n")
+      : "No matching workflow runs.";
+    return {
+      content: [textBlock(text)],
+      structuredContent: { runs },
     };
   });
 }

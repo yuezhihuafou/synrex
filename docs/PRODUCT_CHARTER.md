@@ -1,107 +1,98 @@
-# Synrex Product Charter V1.0
+# Synrex Product Charter V2.1
 
-Status: active product direction (updated 2026-12-06). This is the authoritative
-product-intent and scope document for Synrex 2.0. Actual source, pinned release
+Status: active product direction (updated 2026-12-07). This is the authoritative
+product-intent and scope document for Synrex V2.1. Actual source, pinned release
 manifests, and tests establish shipped behavior.
 
 ## Identity and mission
 
-**Mission:** Connect any interactive AI reasoning surface to all of a user's
-real machines through a single self-hosted, governed execution mesh—with
-durable jobs, isolated Git worktrees, local CLI coding-agent orchestration,
-remote MCP mounts, and an independent Web Console + BYO-API Command Workbench.
+**Product name & category:** **Synrex — Personal Agent Execution Runtime**  
+An owner-controlled, model-agnostic, persistent execution runtime connecting
+real personal computing and device environments to any compatible AI host or
+agent.
 
-**Product category:** Self-hosted personal multi-host execution mesh and
-interactive AI engineering workbench (zero Kubernetes, zero vendor lock-in).
+**Mission:** Connect any AI reasoning host (ChatGPT, Claude, Gemini, Codex,
+desktop/CLI clients, or optional BYO-API callers) to a single owner's real
+machines, repositories, compute nodes, and private tools—so authorized work can
+execute persistently across disconnects, recover fail-closed, and deliver
+verifiable evidence.
 
-**Two-tier interaction model:**
-1. **Reasoning / Command Plane (replaceable):** Any MCP-capable AI client
-   (ChatGPT, Gemini, Claude, Open WebUI, LibreChat, Cursor, desktop/CLI apps)
-   **or** Synrex's built-in **BYO-API Command Workbench** inside the owner
-   Web Console (supporting OpenAI-compatible, Anthropic, Gemini, and local
-   Ollama/vLLM endpoints). Synrex never locks your workflows, machines, or state
-   to one web-chat vendor.
-2. **Execution Plane (owner-controlled):** Synrex owns workspace-scoped code
-   tools, durable `systemd` tasks, compact log retrieval, isolated Git
-   worktrees, local CLI agent delegation (Codex, Claude, Pi, OpenCode,
-   Antigravity, Grok, ACP), external MCP mounts (`mcp_mount`), architecture
-   conformance, and multi-host sticky routing.
+## Four-layer architecture
 
-**Boundary:** Domain-specific research pipelines, robotics controllers, and
-external memory servers remain separate projects or optional adapters. They may
-call generic Synrex tools or mount as local MCP servers without turning Synrex
-Core into a domain monolith.
+1. **L4 — Intelligence / Host (outside Synrex core competition):** Native AI
+   hosts (ChatGPT, Claude, Gemini, Codex) handle open-ended research,
+   brainstorming, architecture discussion, and human interaction. Synrex does
+   not force migration into a new IDE or proprietary chat application.
+2. **L3 — Harness / Policy Layer (optional, composable, replaceable):**
+   Task-specific strategies built on top of the Runtime—Direct Execution,
+   Risk-Adaptive Guarded Coding, independent Research Harness projects, or
+   custom workflows.
+3. **L2 — Synrex Core Runtime (single authoritative state source):**
+   Unified task lifecycle (`Workflow · Task · Run · Event · Evidence`),
+   Execution (shell commands & unified Agent Executor abstraction), Scheduling
+   (sticky multi-node routing & persistent resource leases), Governance
+   (L0–L3 authority, scope checks, architecture contracts), Continuity
+   (`systemd` durable jobs, crash recovery, verification fingerprints), and
+   Connectivity (MCP including SEP-2663 task mapping + legacy handle support,
+   CLI, external `mcp_mount`, and minimal event notifications).
+4. **L1 — Personal Infrastructure:** Real owner-controlled machines and
+   devices—Tier 0 primary (Linux workstation + GPU compute nodes) and Tier 2
+   on-demand capability nodes (Windows, Android, ROS2/lab devices).
 
-**Naming:** `Synrex` is the public brand. `devspace` remains a compatible legacy
-CLI/config namespace so existing installations and scripts keep working without
-breaking state or OAuth identities.
+## Core principles
 
-## Product principles
-
-1. **Human-in-the-loop supervisory engineering.** Optimize for interactive
-   planning, parallel multi-machine delegation, and independent evidence review
-   rather than blind ticket-factory automation.
-2. **Outcome-first & evidence-backed.** Optimize verified end-to-end task
-   completion, clean diffs, and honest failure reporting. Never conflate a
-   returned tool call or nonzero exit with task completion.
-3. **Client-agnostic & vendor-proof.** Keep all state, workspaces, durable
-   processes, and credentials on owner-controlled machines so switching models
-   or AI frontends never breaks your execution mesh.
-4. **Efficient by design.** Deduplicate project instructions, bound model-facing
-   previews, and retain complete local logs under stable `runId` handles for
-   on-demand inspection.
-5. **Reliable continuity & fail-closed semantics.** Pin workspaces and tasks to
-   their owning execution node. Never silently migrate or replay uncertain
-   non-idempotent side effects when a peer disconnects or drains.
-6. **Governed autonomy.** Allow ordinary work inside approved roots and
-   isolated worktrees without approval spam; protect architecture boundaries,
-   privileged host mutations, OAuth authority, and physical equipment with
-   explicit, independently enforceable controls.
-7. **Minimal and composable.** Reuse existing protocols (MCP, OAuth 2.1, Git
-   worktrees, `systemd`, SQLite, local coding CLIs) instead of inventing
-   proprietary lock-in layers.
-
-**Decision precedence:** safety and explicit authority > correctness and
-protected architecture > verified task completion > context/latency efficiency
-> feature breadth.
+1. **North Star Metric — Output per unit of human attention ($\eta$).**
+   Optimize verified high-value outcomes divided by total human effort
+   (dispatch, inspection, correction, and Synrex maintenance itself).
+2. **Constrain authority and risk, not reasonable task complexity.**
+   Use safe defaults with explicit per-policy overrides instead of rigid global
+   duration/round caps. Support unified persistent workflows combining
+   `command`, `agent`, `verify`, `review`, and `approval` steps—including
+   iterative research/simulation loops.
+3. **Four-layer quality & anti-rot defense.**
+   Combine (1) execution constraints, (2) evidence-backed verification
+   (`verificationFingerprint` + `Goal Finish Gate`), (3) risk-adaptive
+   heterogeneous review (`Worker ≠ Critic`, separating hard `BLOCK` defects
+   from non-blocking `NIT` suggestions), and (4) deterministic architecture
+   governance (`.devspace-architecture.json`).
+4. **Protocol status is not business completion.**
+   Map cleanly to MCP Tasks (`io.modelcontextprotocol/tasks`) at the transport
+   edge while preserving independent business states (`working`, `waiting`,
+   `input_required`, `completed`, `failed`, `cancelled`) and Goal Finish Gate
+   semantics.
+5. **Single authoritative state source & fail-closed continuity.**
+   Never split task truth across divergent databases or replay uncertain
+   non-idempotent writes on restart/disconnect. Distinguish recoverable wait
+   states (e.g., known rate-limit windows) from `input_required` escalations.
+6. **Deep stable infra, disciplined maintenance surface.**
+   Invest heavily in durable runtime invariants, recovery tests, and persistent
+   resource leases; freeze high-churn surface area (no custom chat app race,
+   no chasing every niche CLI/OS edge feature). Keep subscription-first CLI
+   execution as a personal economic policy behind a unified Agent Executor
+   interface with optional BYO-API fallback.
+7. **Minimal and composable.**
+   Reuse standard protocols (MCP, OAuth 2.1, Git worktrees, `systemd`, SQLite,
+   unified CLI/ACP executors). Domain pipelines (robotics controllers,
+   Research Harness) remain separate projects or mounted MCP servers.
 
 ## Governance tiers (policy intent, not kernel sandboxing)
 
 | Tier | Example | Expected behavior |
 | --- | --- | --- |
-| L0 inspect | Read files, search, inspect logs, status, or diagnostics | Autonomously within approved scope |
-| L1 ordinary work | Edit code, isolate worktree, build, test, delegate local CLI worker | Autonomously in the selected workspace; verify outcome |
-| L2 protected change | Rewrite architecture contracts, privileged config, release promotion, OAuth/cross-node permissions | Require explicit operator intent, impact review, and tests |
+| L0 inspect | Read files, search, inspect logs, status, or diagnostics | Autonomously within approved scope; no forced critic |
+| L1 ordinary work | Edit code in isolated worktree, build, test, run simulation, delegate local CLI worker | Autonomously with safe defaults, evidence verification, and risk-adaptive review |
+| L2 protected change | Rewrite architecture contracts, privileged config, release promotion, OAuth/cross-node permissions | Require explicit `approval` (`input_required`), impact review, and tests |
 | L3 high risk | Irreversible deletion, credential access, root host mutation, physical/hardware actuation | Fail closed absent independently enforceable authorization outside the model |
 
-Shell tools (`exec_command`, `bash`) and mounted external MCP servers run with
-the local OS user's permissions and are **not** a kernel sandbox. See
-`docs/SECURITY_MODEL.md` for the full threat model and hardening checklist.
+Shell tools (`exec_command`, `bash`), Git worktrees, and mounted external MCP
+servers run with the local OS user's permissions and are **not** a kernel
+sandbox. See `docs/SECURITY_MODEL.md` for the full threat model.
 
 ## Explicit non-goals
 
-- Build a multi-tenant public SaaS or vendor-hosted control plane.
-- Require Kubernetes, Terraform, or cloud VMs to run a personal multi-host mesh.
-- Compete as a monolithic ticket-factory bot farm that hides failures behind
-  opaque autonomous loops.
-- Allow untrusted tool descriptions, learned notes, or model prompts to bypass
-  owner-configured roots, OAuth gates, or root-owned host policies.
-- Claim benchmark or security guarantees without reproducible evidence.
-
-## Architecture decision rules
-
-1. **Product value:** Every core addition must improve real multi-host execution,
-   supervisory workflows, reliability, or operator observability.
-2. **Correct layer:** Keep persistence (`src/db`), compact runtime
-   (`src/compact-runtime`), workspace boundaries (`src/workspaces.ts`), and
-   governance (`src/architecture*.ts`) decoupled from `src/server.ts`.
-3. **Authority and facts:** Code, runtime state, tests, and persisted logs
-   establish truth; summaries and memory never override stronger evidence.
-4. **Execution locality:** Workspaces, Git worktrees, durable tasks, local CLIs,
-   and external MCP mounts execute on the owning peer. The coordinator handles
-   ingress, discovery, routing, and indices.
-5. **Failure semantics:** Return stable handles, causal receipts, and explicit
-   indeterminate states rather than blind retries on uncertain writes.
-6. **Releases and compatibility:** Development checkouts and immutable pinned
-   production releases stay separate, with reproducible builds, backups, and
-   tested rollback.
+- Compete with native AI hosts by building a full-featured proprietary chat app
+  or desktop multi-terminal IDE.
+- Build a multi-tenant public SaaS or require Kubernetes/Terraform.
+- Enforce rigid global time limits that break iterative research workflows, or
+  silently bypass human authority on L2/L3 changes.
+- Merge domain-specific research pipelines into Synrex Core.

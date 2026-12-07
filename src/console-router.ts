@@ -24,6 +24,8 @@ import {
   validateProviderBaseUrl,
   type CommandToolExecutor,
 } from "./command-workbench-llm.js";
+import { withCodingWorkflowStore } from "./coding-workflows.js";
+import type { WorkflowRuntime } from "./workflow-runtime.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
@@ -34,6 +36,7 @@ export interface CommandWorkbenchRuntime {
 
 export interface SynrexConsoleOptions {
   commandRuntime?: CommandWorkbenchRuntime;
+  workflowRuntime?: WorkflowRuntime;
 }
 
 export interface SynrexConsoleHandle {
@@ -110,6 +113,15 @@ export function registerSynrexConsole(
   options: SynrexConsoleOptions = {},
 ): SynrexConsoleHandle {
   const attempts = new Map<string, { count: number; until: number }>();
+  const activeCommandRuns = new Map<string, {
+    controller: AbortController;
+    status: "running" | "completed" | "failed" | "cancelled";
+    startedAt: string;
+    finishedAt?: string;
+    error?: string;
+    subscribers: Set<(event: unknown) => void>;
+    promise: Promise<void>;
+  }>();
   let workbenchStore: CommandWorkbenchStore | undefined;
   const getWorkbenchStore = (): CommandWorkbenchStore => {
     workbenchStore ??= new CommandWorkbenchStore(config.stateDir);
@@ -438,7 +450,19 @@ export function registerSynrexConsole(
       const store = getWorkbenchStore();
       const session = store.getSession(id);
       if (!session) { res.status(404).json({ error: "Session not found" }); return; }
-      res.json({ session, messages: store.listMessages(id) });
+      const runState = activeCommandRuns.get(id);
+      res.json({
+        session,
+        messages: store.listMessages(id),
+        ...(runState ? {
+          activeRun: {
+            status: runState.status,
+            startedAt: runState.startedAt,
+            ...(runState.finishedAt ? { finishedAt: runState.finishedAt } : {}),
+            ...(runState.error ? { error: runState.error } : {}),
+          },
+        } : {}),
+      });
     } catch {
       res.status(503).json({ error: "Command workbench store unavailable" });
     }
@@ -497,6 +521,10 @@ export function registerSynrexConsole(
       res.status(503).json({ error: "Command Workbench runtime is unavailable on this server instance." });
       return;
     }
+    if (activeCommandRuns.get(id)?.status === "running") {
+      res.status(409).json({ error: "A turn is already running for this session. Wait or cancel it first." });
+      return;
+    }
     const store = getWorkbenchStore();
     const session = store.getSession(id);
     if (!session) { res.status(404).json({ error: "Session not found" }); return; }
@@ -504,28 +532,58 @@ export function registerSynrexConsole(
     const prompt = typeof body.prompt === "string" ? body.prompt : "";
     const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
     const maxSteps = typeof body.maxSteps === "number" ? body.maxSteps : undefined;
+    const maxWallMs = typeof body.maxWallMs === "number" ? body.maxWallMs : undefined;
+    const abortOnDisconnect = body.abortOnDisconnect === true;
     const controller = new AbortController();
-    res.on("close", () => {
-      if (!res.writableEnded) controller.abort();
-    });
-    try {
-      const result = await runCommandTurn({
-        session,
-        prompt,
-        apiKey,
-        maxSteps,
-        systemInstructions: runtime.systemInstructions ?? "",
-        executor: runtime.executor,
-        store,
-        fetchImpl: runtime.fetchImpl,
-        signal: controller.signal,
+    if (abortOnDisconnect) {
+      res.on("close", () => {
+        if (!res.writableEnded) controller.abort();
       });
-      res.json(result);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Command turn failed";
+    }
+    const entry = {
+      controller,
+      status: "running" as "running" | "completed" | "failed" | "cancelled",
+      startedAt: new Date().toISOString(),
+      finishedAt: undefined as string | undefined,
+      error: undefined as string | undefined,
+      subscribers: new Set<(event: unknown) => void>(),
+      promise: Promise.resolve(),
+    };
+    activeCommandRuns.set(id, entry);
+    let turnResult: unknown;
+    let turnError: unknown;
+    entry.promise = (async () => {
+      try {
+        turnResult = await runCommandTurn({
+          session,
+          prompt,
+          apiKey,
+          maxSteps,
+          maxWallMs,
+          systemInstructions: runtime.systemInstructions ?? "",
+          executor: runtime.executor,
+          store,
+          fetchImpl: runtime.fetchImpl,
+          signal: controller.signal,
+        });
+        entry.status = "completed";
+      } catch (error) {
+        turnError = error;
+        entry.status = controller.signal.aborted ? "cancelled" : "failed";
+        entry.error = redactKey(error instanceof Error ? error.message : "Command turn failed", apiKey);
+      } finally {
+        entry.finishedAt = new Date().toISOString();
+      }
+    })();
+    await entry.promise;
+    if (res.writableEnded || res.destroyed) return;
+    if (turnError) {
+      const message = entry.error ?? "Command turn failed";
       const status = /Missing API key|Prompt must not be empty|Invalid provider/i.test(message) ? 400 : 502;
       res.status(status).json({ error: message });
+      return;
     }
+    res.json(turnResult);
   });
 
   app.post("/console/api/command/sessions/:id/turns/stream", auth, express.json({ limit: "64kb" }), async (req, res) => {
@@ -537,6 +595,10 @@ export function registerSynrexConsole(
       res.status(503).json({ error: "Command Workbench runtime is unavailable on this server instance." });
       return;
     }
+    if (activeCommandRuns.get(id)?.status === "running") {
+      res.status(409).json({ error: "A turn is already running for this session. Wait or cancel it first." });
+      return;
+    }
     const store = getWorkbenchStore();
     const session = store.getSession(id);
     if (!session) { res.status(404).json({ error: "Session not found" }); return; }
@@ -544,6 +606,8 @@ export function registerSynrexConsole(
     const prompt = typeof body.prompt === "string" ? body.prompt : "";
     const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
     const maxSteps = typeof body.maxSteps === "number" ? body.maxSteps : undefined;
+    const maxWallMs = typeof body.maxWallMs === "number" ? body.maxWallMs : undefined;
+    const abortOnDisconnect = body.abortOnDisconnect === true;
 
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -562,33 +626,133 @@ export function registerSynrexConsole(
     keepalive.unref();
 
     const controller = new AbortController();
+    const entry = {
+      controller,
+      status: "running" as "running" | "completed" | "failed" | "cancelled",
+      startedAt: new Date().toISOString(),
+      finishedAt: undefined as string | undefined,
+      error: undefined as string | undefined,
+      subscribers: new Set<(event: unknown) => void>([writeEvent]),
+      promise: Promise.resolve(),
+    };
+    activeCommandRuns.set(id, entry);
+
+    // Server-owned detached lifecycle: closing the browser unsubscribes SSE
+    // without killing the in-flight turn unless abortOnDisconnect was requested.
     res.on("close", () => {
-      if (!res.writableEnded) controller.abort();
-    });
-    try {
-      await runCommandTurn({
-        session,
-        prompt,
-        apiKey,
-        maxSteps,
-        systemInstructions: runtime.systemInstructions ?? "",
-        executor: runtime.executor,
-        store,
-        fetchImpl: runtime.fetchImpl,
-        signal: controller.signal,
-        onEvent: (event) => writeEvent(event),
-      });
-    } catch (error) {
-      const raw = error instanceof Error ? error.message : "Command turn failed";
-      writeEvent({ type: "error", error: redactKey(raw, apiKey) });
-    } finally {
+      entry.subscribers.delete(writeEvent);
       clearInterval(keepalive);
-      if (!res.writableEnded && !res.destroyed) res.end();
+      if (abortOnDisconnect && !res.writableEnded) controller.abort();
+    });
+
+    const broadcast = (event: unknown) => {
+      for (const subscriber of entry.subscribers) subscriber(event);
+    };
+
+    entry.promise = (async () => {
+      try {
+        await runCommandTurn({
+          session,
+          prompt,
+          apiKey,
+          maxSteps,
+          maxWallMs,
+          systemInstructions: runtime.systemInstructions ?? "",
+          executor: runtime.executor,
+          store,
+          fetchImpl: runtime.fetchImpl,
+          signal: controller.signal,
+          onEvent: broadcast,
+        });
+        entry.status = "completed";
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : "Command turn failed";
+        const redacted = redactKey(raw, apiKey);
+        entry.status = controller.signal.aborted ? "cancelled" : "failed";
+        entry.error = redacted;
+        broadcast({ type: "error", error: redacted });
+      } finally {
+        entry.finishedAt = new Date().toISOString();
+        clearInterval(keepalive);
+        if (!res.writableEnded && !res.destroyed) res.end();
+      }
+    })();
+
+    await entry.promise;
+  });
+
+  app.post("/console/api/command/sessions/:id/cancel", auth, express.json({ limit: "4kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!sessionIdPattern.test(id)) { res.status(400).json({ error: "Invalid session ID" }); return; }
+    const entry = activeCommandRuns.get(id);
+    if (!entry || entry.status !== "running") {
+      res.json({ cancelled: false, status: entry?.status ?? "idle" });
+      return;
     }
+    entry.controller.abort();
+    entry.status = "cancelled";
+    res.json({ cancelled: true, status: "cancelled" });
+  });
+
+  const runIdPattern = /^wfr_[a-f0-9]{24}$/;
+  app.get("/console/api/workflows/runs", auth, (req, res) => {
+    const includeTerminal = req.query.includeTerminal === "1" || req.query.includeTerminal === "true";
+    const runs = options.workflowRuntime
+      ? options.workflowRuntime.listRuns({ includeTerminal, limit: 50 })
+      : withCodingWorkflowStore(config.stateDir, (store) => store.listRuns({ includeTerminal, limit: 50 }));
+    res.json({ runs });
+  });
+
+  app.get("/console/api/workflows/runs/:runId", auth, (req, res) => {
+    const runId = String(req.params.runId ?? "");
+    if (!runIdPattern.test(runId)) { res.status(400).json({ error: "Invalid workflow run ID" }); return; }
+    if (!options.workflowRuntime) { res.status(503).json({ error: "WorkflowRuntime unavailable" }); return; }
+    try {
+      res.json(options.workflowRuntime.getRunStatus(runId));
+    } catch (error) {
+      res.status(404).json({ error: error instanceof Error ? error.message : "Run not found" });
+    }
+  });
+
+  app.post("/console/api/workflows/runs/:runId/approve", auth, express.json({ limit: "8kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const runId = String(req.params.runId ?? "");
+    if (!runIdPattern.test(runId)) { res.status(400).json({ error: "Invalid workflow run ID" }); return; }
+    if (!options.workflowRuntime) { res.status(503).json({ error: "WorkflowRuntime unavailable" }); return; }
+    const decision = req.body?.decision === "reject" ? "reject" : "approve";
+    const note = typeof req.body?.note === "string" ? req.body.note.slice(0, 1_000) : undefined;
+    try {
+      res.json({ run: options.workflowRuntime.approveRun(runId, decision, note) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Approval failed" });
+    }
+  });
+
+  app.post("/console/api/workflows/runs/:runId/cancel", auth, express.json({ limit: "8kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const runId = String(req.params.runId ?? "");
+    if (!runIdPattern.test(runId)) { res.status(400).json({ error: "Invalid workflow run ID" }); return; }
+    if (!options.workflowRuntime) { res.status(503).json({ error: "WorkflowRuntime unavailable" }); return; }
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.slice(0, 500) : "Cancelled from Console.";
+    try {
+      res.json({ run: options.workflowRuntime.cancelRun(runId, reason) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Cancel failed" });
+    }
+  });
+
+  app.get("/console/api/workflows/leases", auth, (_req, res) => {
+    const leases = withCodingWorkflowStore(config.stateDir, (store) => store.listResourceLeases());
+    res.json({ leases });
   });
 
   return {
     close() {
+      for (const entry of activeCommandRuns.values()) {
+        if (entry.status === "running") entry.controller.abort();
+      }
+      activeCommandRuns.clear();
       workbenchStore?.close();
       workbenchStore = undefined;
     },

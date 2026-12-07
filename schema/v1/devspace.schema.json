@@ -697,6 +697,55 @@
         }
       },
       "additionalProperties": false
+    },
+    "notifications": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "webhookUrl": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "default": 8000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 30000
+        },
+        "events": {
+          "default": [
+            "completed",
+            "input_required",
+            "failed",
+            "cancelled"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "input_required",
+              "failed",
+              "cancelled"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [
