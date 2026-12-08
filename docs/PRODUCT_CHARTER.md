@@ -1,8 +1,9 @@
-# Synrex Product Charter V2.1
+# Synrex Product Charter V2.4
 
-Status: active product direction (updated 2026-12-07). This is the authoritative
-product-intent and scope document for Synrex V2.1. Actual source, pinned release
-manifests, and tests establish shipped behavior.
+Status: active product direction (updated 2026-12-08). This is the authoritative
+product-intent and scope document for Synrex V2.4. Actual source, pinned release
+manifests, and tests establish shipped behavior. See [`docs/ARCHITECTURE_V2.4.md`](ARCHITECTURE_V2.4.md)
+for the concrete V2.4 subsystem and API specification.
 
 ## Identity and mission
 
@@ -23,18 +24,25 @@ verifiable evidence.
    hosts (ChatGPT, Claude, Gemini, Codex) handle open-ended research,
    brainstorming, architecture discussion, and human interaction. Synrex does
    not force migration into a new IDE or proprietary chat application.
-2. **L3 — Harness / Policy Layer (optional, composable, replaceable):**
-   Task-specific strategies built on top of the Runtime—Direct Execution,
-   Risk-Adaptive Guarded Coding, independent Research Harness projects, or
-   custom workflows.
+2. **L3 — Harness, Council & Policy Layer (optional, composable, replaceable):**
+   - **Phase 0 Blind Read-Only Design Council (`DesignCouncilRunner`)**: multi-CLI
+     parallel ideation with Fisher-Yates anonymization (`Proposal A/B/C`),
+     optional anonymous peer critique, explicit consensus/disagreement surfacing,
+     live incremental progress, and multi-round human follow-up steering before
+     freezing an `ExecutionContract`.
+   - **Execution Policies**: Direct Execution, Risk-Adaptive Guarded Coding
+     (with isolated Git worktree Reset-and-Retry + monotonic diff-growth fuse),
+     independent Research Harness projects, or custom workflows.
 3. **L2 — Synrex Core Runtime (single authoritative state source):**
-   Unified task lifecycle (`Workflow · Task · Run · Event · Evidence`),
-   Execution (shell commands & unified Agent Executor abstraction), Scheduling
-   (sticky multi-node routing & persistent resource leases), Governance
-   (L0–L3 authority, scope checks, architecture contracts), Continuity
-   (`systemd` durable jobs, crash recovery, verification fingerprints), and
-   Connectivity (MCP including SEP-2663 task mapping + legacy handle support,
-   CLI, external `mcp_mount`, and minimal event notifications).
+   Unified task & council lifecycle (`Council · Workflow · Task · Run · Event · Evidence`),
+   Execution (shell commands & unified subscription-first Agent Executor abstraction),
+   Scheduling (sticky multi-node routing & persistent resource leases), Governance
+   (L0–L3 authority, canonical `realpath` root/browse checks, scope checks,
+   architecture contracts), Continuity (`systemd` durable jobs, crash recovery,
+   verification fingerprints), Connectivity (MCP including SEP-2663 task mapping,
+   `workflow_run(action="council")`, CLI, external `mcp_mount`, and minimal event
+   notifications), and a unified **Chat-First Web Workspace (`/console`)** for
+   zero-API-key mobile/desktop discussion, diff inspection, and L2 approval.
 4. **L1 — Personal Infrastructure:** Real owner-controlled machines and
    devices—Tier 0 primary (Linux workstation + GPU compute nodes) and Tier 2
    on-demand capability nodes (Windows, Android, ROS2/lab devices).

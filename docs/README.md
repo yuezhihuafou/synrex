@@ -10,6 +10,7 @@ Welcome to the Synrex documentation. Guides are grouped by audience so new users
 - **[Gotchas & FAQ](gotchas.md)** — Common pitfalls and environment tips.
 
 ## Core Architecture & Capabilities
+- **[V2.4 Architecture & Context Specification](ARCHITECTURE_V2.4.md)** — Authoritative V2.4 subsystem map: Blind Multi-CLI Design Council, Chat-First Workspace, Safe Directory Browse, Reset-and-Retry, and Fleet Release Rules.
 - **[Product Charter](PRODUCT_CHARTER.md)** — Design principles, governance tiers (L0–L3), and explicit non-goals.
 - **[Multi-Node Architecture](multi-node-architecture.md)** — Coordinator + peer mesh, sticky routing, and protocol contracts.
 - **[External MCP Mounts](MCP_MOUNTS.md)** — Mounting local `stdio` and Streamable HTTP MCP servers per execution node.

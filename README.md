@@ -2,11 +2,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://github.com/yuezhihuafou/synrex/releases)](https://github.com/yuezhihuafou/synrex/releases)
 
-# Synrex — Personal Multi-Host Execution Mesh & BYO-API Workbench
+# Synrex — Personal Multi-Host Execution Mesh & Chat-First Multi-CLI Runtime (V2.4)
 
-**Connect any AI to all your machines. One lightweight self-hosted execution mesh (zero Kubernetes) for durable jobs, isolated Git worktrees, local coding CLIs (Codex / Claude / OpenCode / Pi), remote MCP mounts, and a built-in BYO-API Command Workbench.**
+**Connect any AI to all your machines. One lightweight self-hosted execution runtime (zero Kubernetes, zero Redis) for blind multi-CLI discussions (Codex / Antigravity / Claude), isolated Git worktrees with anti-spiral Reset-and-Retry, durable `systemd` jobs, remote MCP mounts, and a mobile-first Chat Workspace (`/console`).**
 
-**[Website](https://yuezhihuafou.github.io/synrex/)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
+**[Website](https://yuezhihuafou.github.io/synrex/)** · **[V2.4 Architecture](docs/ARCHITECTURE_V2.4.md)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 
 ---
 
@@ -75,8 +75,9 @@ flowchart LR
 - Mount up to 16 local `stdio` or Streamable HTTP MCP servers per execution node (e.g., headless multi-agent `agent-desktop`, databases, internal tools).
 - Synrex routes `mcp_mount` calls to the node that owns the active `workspaceId`, turning your personal mesh into a secure, owner-configured remote MCP gateway.
 
-### 6. Built-In BYO-API Command Workbench & Standalone Web Console
-- **Zero web-chat lock-in (`Command` tab)**: open parallel supervisory sessions right inside the owner Web Console using your own **OpenAI / OpenAI-compatible (Ollama, vLLM, DeepSeek, OpenRouter), Anthropic Claude, or Google Gemini** API keys — wired directly into Synrex's in-process `MultiNodeRouter` and `ToolInvoker` with inline tool receipts and `show_changes` diff previews.
+### 6. Chat-First Multi-CLI Workspace, Blind Design Council & Standalone Web Console
+- **Chat-first zero-API-key Workspace (`/console`)**: pick any discovered Git/ROS2 folder inside `allowedRoots` (or Brainstorm mode), run blind Fisher-Yates anonymized multi-AI discussions (`codex` + `antigravity` + `claude`) with live incremental replies and multi-round follow-ups, then 1-click hand off to an isolated Git worktree with Reset-and-Retry, heterogeneous Critic review, inline diffs, and L2 approval inside one thread.
+- **Optional BYO-API Workbench (`BYO-API` tab)**: open parallel supervisory sessions using your own **OpenAI / OpenAI-compatible (Ollama, vLLM, DeepSeek, OpenRouter), Anthropic Claude, or Google Gemini** API keys wired directly into Synrex's `MultiNodeRouter` and `ToolInvoker`.
 - **Deterministic architecture checks** (`.devspace-architecture.json`): compare observed module dependencies against versioned architecture intent, backed by optional Serena/LSP semantic navigation.
 - **Standalone observability**: inspect live `systemd` task units, node health, contract compatibility, worktree retention, MCP token/throughput telemetry, OAuth enrollment, and causal traces even when no chat session is active.
 
