@@ -33,6 +33,7 @@ import {
 } from "./local-agent-daemon-protocol.js";
 import type { Result } from "better-result";
 import type {
+  LocalAgentManager,
   AgentContinueError,
   AgentListError,
   AgentLookupError,
@@ -49,6 +50,8 @@ const DEFAULT_REQUEST_READ_TIMEOUT_MS = 5_000;
 const DEFAULT_DAEMON_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export interface LocalAgentDaemonManager {
+  archive?: LocalAgentManager["archive"];
+  cancel?: LocalAgentManager["cancel"];
   start(input: StartLocalAgentInput): Promise<Result<LocalAgentRecord, AgentStartError>>;
   continue(agentId: string, prompt: string, overrides: RunOverrides | undefined, scope: LocalAgentWorkspaceScope): Promise<Result<LocalAgentRecord, AgentContinueError>>;
   get(agentId: string, scope: LocalAgentWorkspaceScope, options?: {
@@ -299,7 +302,7 @@ export class LocalAgentDaemon {
     // The requester must reuse its requestId on retry; a new logical command
     // intentionally receives a new ID and is never guessed to be a duplicate.
     this.assertAuthenticated(request.authToken);
-    if (request.method !== "agent.start" && request.method !== "agent.continue") {
+    if (request.method !== "agent.start" && request.method !== "agent.continue" && request.method !== "agent.cancel" && request.method !== "agent.archive") {
       return this.dispatch(request);
     }
     const signature = JSON.stringify([request.method, request.params]);
@@ -343,6 +346,12 @@ export class LocalAgentDaemon {
     }
 
     switch (request.method) {
+      case "agent.cancel":
+        if (!this.manager.cancel) throw new LocalAgentDaemonProtocolError("UNKNOWN_METHOD", "Agent cancellation unavailable");
+        return unwrapManagerResult(await this.manager.cancel(request.params.id, request.params.scope, request.params.reason));
+      case "agent.archive":
+        if (!this.manager.archive) return { archived: false, supported: false };
+        return unwrapManagerResult(await this.manager.archive(request.params.id, request.params.scope));
       case "hello":
         return this.status();
       case "agent.start":

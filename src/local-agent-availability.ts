@@ -1,10 +1,27 @@
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, resolve } from "node:path";
 import {
   LOCAL_AGENT_PROVIDERS,
   type LocalAgentProvider,
 } from "./local-agent-profiles.js";
 import type { SubagentsConfig } from "./local-agent-config.js";
+
+/** Offline hints only: file presence never proves that credentials are valid. */
+export function preflightLocalAgentTarget(target: string, config: SubagentsConfig, env: NodeJS.ProcessEnv = process.env) {
+  const entry = config.providers.find(p => p.id === target);
+  const enabled = config.enabled && entry?.enabled === true;
+  const availability = checkLocalAgentProviderAvailability(target, env, config);
+  const home = env.HOME ?? homedir();
+  const authFiles = target === "codex" ? [resolve(env.CODEX_HOME ?? resolve(home, ".codex"), "auth.json")]
+    : target === "claude" ? [resolve(env.CLAUDE_CONFIG_DIR ?? resolve(home, ".claude"), ".credentials.json")] : [];
+  const authState: "present" | "missing" | "unknown" = authFiles.length === 0 ? "unknown"
+    : authFiles.some(file => existsSync(file)) ? "present" : "missing";
+  return { ...availability, enabled, available: enabled && availability.available, authState,
+    reason: !enabled ? "Provider disabled or target unresolved" : availability.reason,
+    errorCode: !enabled ? "fatal" as const : !availability.available ? "missing_cli" as const : undefined,
+    retryable: false, note: "Offline preflight only; authentication validity and protocol compatibility are checked on use." };
+}
 
 export interface LocalAgentProviderAvailability {
   name: LocalAgentProvider;

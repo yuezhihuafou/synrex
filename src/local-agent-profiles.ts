@@ -2,7 +2,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
-import type { ServerConfig } from "./config.js";
+interface LocalAgentProfilesConfig {
+  subagents: { enabled: boolean };
+  devspaceAgentsDir: string;
+}
 
 /** Built-ins plus explicitly configured CLI providers; provider identity stays data, not a per-vendor implementation. */
 export type LocalAgentProvider = string;
@@ -46,7 +49,7 @@ const FRONTMATTER_DELIMITER = "---";
 const PROVIDERS = new Set<LocalAgentProvider>(LOCAL_AGENT_PROVIDERS);
 
 export async function loadLocalAgentProfiles(
-  config: ServerConfig,
+  config: LocalAgentProfilesConfig,
   workspaceRoot: string,
   options: { includeDisabled?: boolean } = {},
 ): Promise<LocalAgentProfile[]> {

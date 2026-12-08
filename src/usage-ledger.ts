@@ -1,6 +1,5 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { openExistingWritableDatabase } from "./db/client.js";
 import type { DiagnosticEntry } from "./diagnostic-trace.js";
 
 // Supplemental, additive tables in the existing owner database. No new DB,
@@ -72,8 +71,7 @@ export class UsageTrafficRecorder {
     if (!this.pending.size) return true;
     let db: Database.Database | undefined;
     try {
-      db = new Database(path.join(this.stateDir, "devspace.sqlite"), { fileMustExist: true, timeout: 300 });
-      db.pragma("busy_timeout = 300");
+      db = openExistingWritableDatabase(this.stateDir, { timeoutMs: 300 });
       db.exec(CREATE);
       const select = db.prepare("select tool_counts_json from usage_traffic_hourly where hour = ?");
       const upsert = db.prepare(`insert into usage_traffic_hourly

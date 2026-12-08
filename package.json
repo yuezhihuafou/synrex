@@ -41,7 +41,7 @@
   ],
   "scripts": {
     "clean": "node -e \"for(const p of ['dist','dist-console','dist-console-server'])require('node:fs').rmSync(p, { recursive: true, force: true })\"",
-    "build": "pnpm clean && pnpm build:app && pnpm build:console && tsc -p tsconfig.build.json && tsx scripts/write-build-info.ts",
+    "build": "pnpm clean && pnpm build:app && pnpm build:console && tsc -p tsconfig.build.json && node --import tsx scripts/write-build-info.ts",
     "build:app": "vite build",
     "build:console": "vite build --config vite.console.config.ts && vite build --config vite.console-server.config.ts",
     "dev": "tsx scripts/dev.ts",

@@ -3,6 +3,20 @@
  * Synrex Runtime state transitions. Never sends routine step-progress noise.
  */
 
+import type { ExecutionEventBus } from "./execution-events.js";
+
+/** Metadata-only bridge; existing direct notify callers remain supported. */
+export function subscribeNotifierToExecutionEvents(bus: ExecutionEventBus, notifier: Pick<RuntimeEventNotifier, "notify">): () => void {
+  return bus.subscribe(async (event) => {
+    if (event.type !== "workflow.run.status" || event.status === "working" || event.status === "waiting") return;
+    await notifier.notify({
+      event: event.status, runId: event.runId, workflowId: event.workflowId,
+      workspaceId: event.workspaceId, node: event.node,
+      title: event.workflowId, summary: `Workflow run entered ${event.status}.`, timestamp: event.timestamp,
+    });
+  });
+}
+
 export type RuntimeNotificationEvent =
   | "completed"
   | "input_required"

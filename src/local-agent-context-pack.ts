@@ -3,9 +3,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { withCodingWorkflowStore, type CodingWorkflow } from "./coding-workflows.js";
-import { captureAgentGit, type AgentGitObservation } from "./local-agent-evidence.js";
+import { captureAgentGit, type AgentContextMetrics, type AgentGitObservation } from "./local-agent-evidence.js";
 import type { ProjectMemoryPort, ProjectMemoryRecall } from "./project-memory-port.js";
 import type { SerenaSemanticManager } from "./serena-semantic.js";
+
+export type { AgentContextMetrics } from "./local-agent-evidence.js";
 
 export interface AgentContextRequest {
   /** An explicit task, not an inferred project/session match. */
@@ -46,17 +48,6 @@ export interface AgentContextPack {
   memory: ProjectMemoryRecall;
   rendered: string;
   bytes: number;
-}
-
-export interface AgentContextMetrics {
-  ref: string;
-  bytes: number;
-  sourceCount: number;
-  filesRead: number;
-  sourceCacheHits: number;
-  packReused: boolean;
-  memoryStatus: ProjectMemoryRecall["status"];
-  semanticCalls: number;
 }
 
 const PACK_REF = /^ctx_[a-f0-9]{64}$/;

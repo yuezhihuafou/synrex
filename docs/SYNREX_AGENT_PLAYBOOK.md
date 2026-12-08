@@ -15,8 +15,13 @@ execution platform. **Research Harness is a different project** which may
 use Synrex through its generic tools; it is not a Synrex feature, mode, milestone or
 mandatory dependency. The consolidated Synrex roadmap is
 `docs/SYNREX_PRODUCT_ROADMAP.md`. Ordinary ChatGPT is the primary reasoning host;
-the independently authenticated Synrex Web Console is for operational visibility,
-not a replacement coding agent.
+the independently authenticated Synrex Web Console now supports read-only
+Design Councils, governed isolated execution and explicit owner delivery actions
+alongside operational visibility. The original read-only UI0 boundary is a
+historical milestone, not the current source API contract. Mutations require
+owner authentication and same-origin validation; delivery merge additionally
+binds explicit L2 approval to the exact candidate and target SHA. Console is
+not a replacement for the host's reasoning or authorization authority.
 
 ## Equal execution peer architecture (2026-10-14)
 

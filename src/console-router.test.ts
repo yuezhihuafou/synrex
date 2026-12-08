@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { test } from "node:test";
 import { createConsoleSession, verifyConsoleSession } from "./console-router.js";
 import { registerSynrexConsole } from "./console-router.js";
@@ -19,6 +20,22 @@ import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGra
 import { ToolInvoker } from "./tool-invoker.js";
 import * as z from "zod/v4";
 
+test("delivery routes require owner authentication and same origin before resolving a run", async t => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "delivery-http-"));
+  const app = express(), origin = "https://console.example.test", ownerToken = "delivery-owner";
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, oauth: { ownerToken } } as ServerConfig);
+  const server = await new Promise<Server>(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => { handle.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(stateDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows/runs/wfr_test/delivery`;
+  for (const action of ["preview", "export-patch", "merge", "cleanup"]) {
+    const method = action === "preview" ? "GET" : "POST";
+    assert.equal((await fetch(`${base}/${action}`, { method })).status, 401);
+    assert.equal((await fetch(`${base}/${action}`, { method, headers: {
+      cookie: `rev_console=${createConsoleSession(ownerToken)}`, origin: "https://evil.test", "content-type": "application/json",
+    } })).status, 403);
+  }
+});
+
 test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", async (t) => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "console-wave1-"));
   const root = path.join(stateDir, "repo");
@@ -33,7 +50,7 @@ test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", asy
     if (blocked) await gate;
     return { status: "completed", responseText: '{"rootCause":"cause","minimalPlan":"plan","allowedPaths":["src/core.ts"]}' };
   } } });
-  const runtime = new WorkflowRuntime({ stateDir, commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
+  const runtime = new WorkflowRuntime({ policyPort: defaultGuardedCodingPolicy, stateDir, commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
   const app = express(), origin = "https://console.example.test", ownerToken = "wave1-secret";
   const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, allowedRoots: [root], oauth: { ownerToken }, subagents: { enabled: true, instructions: "on-demand", providers: [] } } as unknown as ServerConfig,
     { councilRunner, workflowRuntime: runtime, listWorkers: () => [{ id: "codex", enabled: true, available: true }, { id: "claude", enabled: true, available: true }] });
@@ -382,6 +399,7 @@ test("V2.1 Workflow Cockpit endpoints enforce auth/CSRF/allowedRoots and start g
   const allowedRoot = path.join(stateDir, "repo");
   await mkdir(allowedRoot, { recursive: true });
   const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     commandExecutor: {
       run: async () => ({ exitCode: 0, output: "ok" }),
@@ -459,6 +477,7 @@ test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch 
   const allowedRoot = path.join(stateDir, "repo");
   await mkdir(allowedRoot, { recursive: true });
   const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) },
     agentExecutor: { run: async () => ({ status: "completed", responseText: "Implemented cleanly." }) },

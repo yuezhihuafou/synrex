@@ -7,12 +7,32 @@ import { test } from "node:test";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { RuntimeEventNotifier, validateNotificationWebhookUrl } from "./event-notifier.js";
 import {
+  defaultGuardedCodingPolicy,
   classifyProviderError,
   evaluateScopeGuardrails,
   mapRunStatusToMcpTask,
   parseCriticVerdict,
 } from "./guarded-coding.js";
-import { WorkflowRuntime, type AgentExecutorPort } from "./workflow-runtime.js";
+import { WorkflowRuntime, defaultArchitectureCheck, type AgentExecutorPort } from "./workflow-runtime.js";
+import { ArchitectureModelManager } from "./architecture-model.js";
+
+test("architecture checker failures block governed repositories but skip ungoverned ones", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "synrex-architecture-failure-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const check = t.mock.method(ArchitectureModelManager.prototype, "validate", async () => { throw new Error("checker offline"); });
+  assert.deepEqual(await defaultArchitectureCheck(root), { ok: true, errors: [] });
+  assert.equal(check.mock.callCount(), 0);
+  writeFileSync(join(root, ".devspace-architecture.json"), "{}");
+  assert.deepEqual(await defaultArchitectureCheck(root), { ok: false, errors: ["architecture-checker-unavailable: checker offline"] });
+  const runtime = new WorkflowRuntime({ stateDir: join(root, "state"), policyPort: defaultGuardedCodingPolicy,
+    commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) } });
+  t.after(() => runtime.close());
+  const run = runtime.startRun({ workspaceRoot: root, goal: "Check governance", acceptanceCriteria: ["passes"],
+    guardrails: { enforceArchitecture: true }, steps: [{ id: "check", kind: "verify", command: "true" }] });
+  const settled = await runtime.waitForSettled(run.runId);
+  assert.equal(settled.status, "input_required");
+  assert.match(settled.pendingApproval?.reason ?? "", /architecture-checker-unavailable/);
+});
 
 function makeTempGitRepo(): { dir: string; stateDir: string; cleanup: () => void } {
   const root = mkdtempSync(join(tmpdir(), "synrex-v21-test-"));
@@ -179,6 +199,7 @@ test("WorkflowRuntime runs guarded-coding with heterogeneous Worker != Critic re
   };
 
   const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     agentExecutor: mockAgent,
     notifier,
@@ -245,6 +266,7 @@ test("WorkflowRuntime handles rate-limit waiting auto-resume, monotonic failure 
   };
 
   const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     agentExecutor: mockAgent,
     architectureChecker: async () => ({ ok: true, errors: [] }),
@@ -303,6 +325,7 @@ test("WorkflowRuntime queues concurrent GPU runs cleanly behind persistent resou
   const { dir, stateDir, cleanup } = makeTempGitRepo();
   const timeline: string[] = [];
   const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     resourceRetryMs: 250,
     leaseTtlMs: 10_000,
@@ -359,6 +382,7 @@ test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope 
   // 1) Managed isolated worktree: round 1 violates allowedPaths -> automatic clean reset -> round 2 succeeds cleanly
   let isoAttempt = 0;
   const isoRuntime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     worktreeRoot: worktreesRoot,
     agentExecutor: {
@@ -380,6 +404,7 @@ test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope 
 
   // 2) Main checkout (non-worktree): refuses destructive reset and escalates fail-closed to input_required
   const mainRuntime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir,
     worktreeRoot: worktreesRoot,
     agentExecutor: {

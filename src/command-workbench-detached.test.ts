@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -96,7 +97,7 @@ test("Console exposes owner-authenticated workflow runs, approval, and persisten
   t.after(() => rm(stateDir, { recursive: true, force: true }));
   t.after(() => rm(repoDir, { recursive: true, force: true }));
 
-  const workflowRuntime = new WorkflowRuntime({ stateDir });
+  const workflowRuntime = new WorkflowRuntime({ policyPort: defaultGuardedCodingPolicy, stateDir });
   t.after(() => workflowRuntime.close());
 
   const app = express();

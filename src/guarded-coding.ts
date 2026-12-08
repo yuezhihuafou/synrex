@@ -1,4 +1,28 @@
-import { createHash } from "node:crypto";
+import type {
+  WorkflowPolicyPort,
+  RiskLevel,
+  WorkspaceDiffSummary,
+  ScopeGuardEvaluation,
+  CriticFindingSeverity,
+  CriticBlockCategory,
+  CriticFinding,
+  CriticVerdict,
+  DeliveryCard,
+} from "./workflow-policy-port.js";
+export type {
+  WorkflowPolicyPort,
+  RiskLevel,
+  WorkspaceDiffSummary,
+  ScopeGuardEvaluation,
+  CriticFindingSeverity,
+  CriticBlockCategory,
+  CriticFinding,
+  CriticVerdict,
+  DeliveryCard,
+} from "./workflow-policy-port.js";
+import { mapRunStatusToMcpTask } from "./workflow-task-status.js";
+export { mapRunStatusToMcpTask } from "./workflow-task-status.js";
+export { errorSignature, classifyProviderError } from "./workflow-runtime-utils.js";
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -8,86 +32,8 @@ import type {
   WorkflowRunGuardrails,
   WorkflowRunPolicy,
   WorkflowRunRecord,
-} from "./coding-workflows.js";
+} from "./coding-workflow-types.js";
 import type { GoalContinuity } from "./goal-continuity.js";
-
-export type RiskLevel = "low" | "medium" | "high";
-
-export interface WorkspaceDiffSummary {
-  changedFiles: string[];
-  untrackedFiles: string[];
-  addedLines: number;
-  deletedLines: number;
-  totalLines: number;
-  touchedTests: string[];
-  outsideAllowlist: string[];
-  diffPreview: string;
-}
-
-export interface ScopeGuardEvaluation {
-  ok: boolean;
-  riskLevel: RiskLevel;
-  violations: string[];
-  warnings: string[];
-  diff: WorkspaceDiffSummary;
-}
-
-export type CriticFindingSeverity = "BLOCK" | "NIT";
-export type CriticBlockCategory = "scope_violation" | "anti_cheat" | "real_defect";
-
-export interface CriticFinding {
-  severity: CriticFindingSeverity;
-  category?: CriticBlockCategory;
-  file?: string;
-  line?: number;
-  message: string;
-}
-
-export interface CriticVerdict {
-  decision: "PASS" | "BLOCK";
-  findings: CriticFinding[];
-  blockingFindings: CriticFinding[];
-  nits: CriticFinding[];
-  summary: string;
-}
-
-export interface DeliveryCard {
-  schemaVersion: 1;
-  runId: string;
-  workflowId: string;
-  policy: WorkflowRunPolicy;
-  status: WorkflowRunRecord["status"];
-  mcpTaskStatus: "working" | "input_required" | "completed" | "failed" | "cancelled";
-  mcpIsError: boolean;
-  goal: string;
-  summary: string;
-  riskLevel: RiskLevel;
-  diff: {
-    changedFiles: string[];
-    addedLines: number;
-    deletedLines: number;
-    outsideAllowlist: string[];
-    touchedTests: string[];
-    diffPreview?: string;
-  };
-  verification: {
-    goalStatus: GoalContinuity["status"] | "unknown";
-    verifiedCriteriaCount: number;
-    totalCriteriaCount: number;
-    remainingCriteria: string[];
-    checksRun: Array<{ stepId: string; command?: string; exitCode?: number; status: string }>;
-  };
-  critic: {
-    status: "passed" | "blocked" | "skipped";
-    target?: string;
-    blockingCount: number;
-    nitCount: number;
-    summary?: string;
-  };
-  reworkRounds: number;
-  nextAction: string;
-  generatedAt: string;
-}
 
 /**
  * Safe defaults per policy — never hardcoded global ceilings. Callers can
@@ -163,30 +109,6 @@ export function resolvePolicyDefaults(
       ...guardrailOverrides,
     },
   };
-}
-
-/**
- * Protocol status mapping aligned with MCP Tasks (SEP-2663).
- * Business failures map to `completed` + `mcpIsError: true`; `failed` is
- * reserved for runtime/protocol execution failure rather than business checks.
- */
-export function mapRunStatusToMcpTask(status: WorkflowRunRecord["status"]): {
-  mcpTaskStatus: DeliveryCard["mcpTaskStatus"];
-  mcpIsError: boolean;
-} {
-  switch (status) {
-    case "working":
-    case "waiting":
-      return { mcpTaskStatus: "working", mcpIsError: false };
-    case "input_required":
-      return { mcpTaskStatus: "input_required", mcpIsError: false };
-    case "completed":
-      return { mcpTaskStatus: "completed", mcpIsError: false };
-    case "failed":
-      return { mcpTaskStatus: "completed", mcpIsError: true };
-    case "cancelled":
-      return { mcpTaskStatus: "cancelled", mcpIsError: false };
-  }
 }
 
 export function isTestFilePath(filePath: string): boolean {
@@ -445,45 +367,6 @@ export function parseCriticVerdict(rawOutput: string): CriticVerdict {
   return { decision, findings, blockingFindings, nits, summary };
 }
 
-export function errorSignature(text: string): string {
-  const normalized = text
-    .toLowerCase()
-    .replace(/\b\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?z\b/g, "<ts>")
-    .replace(/\b(?:0x)?[0-9a-f]{8,}\b/g, "<hex>")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 512);
-  return createHash("sha256").update(normalized).digest("hex").slice(0, 16);
-}
-
-/** Classify provider errors into recoverable wait windows vs human intervention. */
-export function classifyProviderError(message: string): {
-  kind: "rate_limited" | "auth_expired" | "stalled" | "transient" | "fatal";
-  retryAfterMs?: number;
-} {
-  const lower = message.toLowerCase();
-  if (/rate.?limit|usage.?limit|too many requests|\b429\b|quota.?exceeded|try again in/.test(lower)) {
-    const minMatch = lower.match(/(?:retry|try again|wait|reset)[^\d]{0,20}(\d+)\s*(?:m|min|minute)/);
-    const secMatch = lower.match(/(?:retry|try again|wait|reset)[^\d]{0,20}(\d+)\s*(?:s|sec|second)/);
-    const retryAfterMs = minMatch
-      ? Number(minMatch[1]) * 60_000
-      : secMatch
-        ? Number(secMatch[1]) * 1_000
-        : 60_000;
-    return { kind: "rate_limited", retryAfterMs: Math.max(5_000, Math.min(30 * 60_000, retryAfterMs)) };
-  }
-  if (/unauthorized|invalid.?api.?key|token.?expired|not logged in|login required|authentication|forbidden|\b401\b|\b403\b/.test(lower)) {
-    return { kind: "auth_expired" };
-  }
-  if (/timed? ?out|stalled|deadlock|no activity/.test(lower)) {
-    return { kind: "stalled" };
-  }
-  if (/econnreset|etimedout|eai_again|network|socket hang up|\b502\b|\b503\b|\b504\b/.test(lower)) {
-    return { kind: "transient", retryAfterMs: 10_000 };
-  }
-  return { kind: "fatal" };
-}
-
 export function buildDeliveryCard(input: {
   run: WorkflowRunRecord;
   workflow: CodingWorkflow;
@@ -564,3 +447,12 @@ export function buildDeliveryCard(input: {
     generatedAt: new Date().toISOString(),
   };
 }
+
+export const defaultGuardedCodingPolicy: WorkflowPolicyPort = {
+  resolvePolicyDefaults,
+  evaluateScopeGuardrails,
+  shouldRunHeterogeneousCritic,
+  buildCriticPrompt,
+  parseCriticVerdict,
+  buildDeliveryCard,
+};

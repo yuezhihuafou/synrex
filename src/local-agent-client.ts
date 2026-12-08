@@ -44,6 +44,7 @@ import {
 } from "./local-agent-daemon-lifecycle.js";
 import type {
   AgentContinueError,
+  AgentCancelResult,
   AgentListError,
   AgentLookupError,
   AgentStartError,
@@ -109,6 +110,31 @@ export class LocalAgentClient {
     return decodeRequestResult(result, "agent.start", decodeAgentRecord);
   }
 
+  async archive(id: string, scope: LocalAgentWorkspaceScope): Promise<import("./local-agent-runtime.js").AgentArchiveResult> {
+    const result = await this.request("agent.archive", { id, scope });
+    if (result.isErr()) return { archived: false, supported: false, note: result.error.message };
+    const value = result.value as import("./local-agent-runtime.js").AgentArchiveResult;
+    if (!value || typeof value.archived !== "boolean" || typeof value.supported !== "boolean") throw new Error("Invalid agent.archive response");
+    return value;
+  }
+
+  async cancel(id: string, scope: LocalAgentWorkspaceScope, reason?: string): Promise<AgentCancelResult> {
+    try {
+      // Never start/restart the daemon to cancel an existing turn.
+      const result = await this.requestExisting("agent.cancel", { id, scope, reason });
+      if (result.isErr()) return { record: null, cancelled: false, terminationConfirmed: false, note: result.error.message };
+      const value = result.value as AgentCancelResult;
+      if (!value || typeof value.cancelled !== "boolean" || typeof value.terminationConfirmed !== "boolean") {
+        throw new Error("Invalid agent.cancel response");
+      }
+      const record = value.record ? decodeAgentRecord(value.record) : null;
+      if (!record || record.id !== id) throw new Error("Invalid agent.cancel record identity");
+      return { ...value, record };
+    } catch (error) {
+      return { record: null, cancelled: false, terminationConfirmed: false, note: String(error) };
+    }
+  }
+
   async continue(
     agentId: string,
     prompt: string,
@@ -135,8 +161,11 @@ export class LocalAgentClient {
 
   async list(
     scope: LocalAgentWorkspaceScope,
+    options: { existingOnly?: boolean } = {},
   ): Promise<BetterResult<LocalAgentRecord[], AgentListError | AgentDaemonError>> {
-    const result = await this.request("agent.list", scope);
+    const result = options.existingOnly
+      ? await this.requestExisting("agent.list", scope)
+      : await this.request("agent.list", scope);
     return decodeRequestResult(result, "agent.list", decodeAgentRecordList);
   }
 
@@ -722,6 +751,8 @@ function isRequestError(
         || category === "scope"
         || category === "conflict"
         || category === "store";
+    case "agent.cancel":
+    case "agent.archive":
     case "agent.get":
     case "agent.events":
       return category === "target" || category === "scope" || category === "store";

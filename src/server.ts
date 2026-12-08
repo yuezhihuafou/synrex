@@ -10,6 +10,7 @@ import { watchToolExecution } from "./tool-execution-watch.js";
 import { WorkspaceOperationGate } from "./workspace-operation-gate.js";
 import { hostsDirectory, joinsDirectory } from "./multinode/topology.js";
 import { readFileSync } from "node:fs";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { access, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -76,7 +77,8 @@ import { geminiServerInstructions, withGeminiMcpProfile } from "./gemini-mcp-pro
 import { createWorkspaceStore } from "./workspace-store.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
-import { RuntimeEventNotifier } from "./event-notifier.js";
+import { ExecutionEventBus } from "./execution-events.js";
+import { RuntimeEventNotifier, subscribeNotifierToExecutionEvents } from "./event-notifier.js";
 import { WorkflowRuntime } from "./workflow-runtime.js";
 import { DesignCouncilRunner } from "./design-council.js";
 import { LocalSubagentExecutor } from "./workflow-agent-executor.js";
@@ -1366,16 +1368,20 @@ export function createServer(
     durableTasksAvailable: durableTasks.available,
   }));
   const eventNotifier = new RuntimeEventNotifier(config.notifications ?? {});
+  const executionEvents = new ExecutionEventBus();
+  subscribeNotifierToExecutionEvents(executionEvents, eventNotifier);
   const workflowAgentExecutor = new LocalSubagentExecutor(config);
   const workflowRuntime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
     stateDir: config.stateDir,
     worktreeRoot: config.worktreeRoot,
     durableTasks,
     agentExecutor: workflowAgentExecutor,
-    notifier: eventNotifier,
+    eventBus: executionEvents,
   });
   workflowRuntime.reconcileOnStartup();
   const councilRunner = new DesignCouncilRunner({
+    eventBus: executionEvents,
     stateDir: config.stateDir,
     agentExecutor: workflowAgentExecutor,
   });
@@ -1702,6 +1708,7 @@ export function createServer(
         }
         await councilRunner.close();
         await workflowRuntime.close();
+        await executionEvents.close(2000);
         await toolActivities.waitForIdle();
         await nodeWorker?.close();
         healthMonitor?.stop();

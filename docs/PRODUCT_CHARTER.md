@@ -18,34 +18,56 @@ machines, repositories, compute nodes, and private tools—so authorized work ca
 execute persistently across disconnects, recover fail-closed, and deliver
 verifiable evidence.
 
-## Four-layer architecture
+## Architecture Planes
 
-1. **L4 — Intelligence / Host (outside Synrex core competition):** Native AI
-   hosts (ChatGPT, Claude, Gemini, Codex) handle open-ended research,
-   brainstorming, architecture discussion, and human interaction. Synrex does
-   not force migration into a new IDE or proprietary chat application.
-2. **L3 — Harness, Council & Policy Layer (optional, composable, replaceable):**
-   - **Phase 0 Blind Read-Only Design Council (`DesignCouncilRunner`)**: multi-CLI
-     parallel ideation with Fisher-Yates anonymization (`Proposal A/B/C`),
-     optional anonymous peer critique, explicit consensus/disagreement surfacing,
-     live incremental progress, and multi-round human follow-up steering before
-     freezing an `ExecutionContract`.
-   - **Execution Policies**: Direct Execution, Risk-Adaptive Guarded Coding
-     (with isolated Git worktree Reset-and-Retry + monotonic diff-growth fuse),
-     independent Research Harness projects, or custom workflows.
-3. **L2 — Synrex Core Runtime (single authoritative state source):**
-   Unified task & council lifecycle (`Council · Workflow · Task · Run · Event · Evidence`),
-   Execution (shell commands & unified subscription-first Agent Executor abstraction),
-   Scheduling (sticky multi-node routing & persistent resource leases), Governance
-   (L0–L3 authority, canonical `realpath` root/browse checks, scope checks,
-   architecture contracts), Continuity (`systemd` durable jobs, crash recovery,
-   verification fingerprints), Connectivity (MCP including SEP-2663 task mapping,
-   `workflow_run(action="council")`, CLI, external `mcp_mount`, and minimal event
-   notifications), and a unified **Chat-First Web Workspace (`/console`)** for
-   zero-API-key mobile/desktop discussion, diff inspection, and L2 approval.
-4. **L1 — Personal Infrastructure:** Real owner-controlled machines and
-   devices—Tier 0 primary (Linux workstation + GPU compute nodes) and Tier 2
-   on-demand capability nodes (Windows, Android, ROS2/lab devices).
+Architecture uses five names; **L0–L3 refer only to Governance Tiers**, never
+architecture layers. Execution phases (Phase 0–3) describe workflow sequence.
+
+| Architecture Plane | Responsibility |
+| --- | --- |
+| Host Plane | External AI hosts (ChatGPT, Claude, Gemini, Codex) own reasoning, steering and human interaction. |
+| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Chat-First Web Console (`/console`), including optional BYO-API interaction. |
+| Orchestration Plane | Read-only Design Council, execution contracts and replaceable execution policy implementations; Research Harness remains a separate project. |
+| Core Runtime Plane | Durable workflow/task state, execution lifecycle, canonical roots, governance, continuity, evidence and resource leases. |
+| Execution Fabric | Owner-controlled peers, local CLI/ACP executors, shell, systemd durable processes and mounted external tools/devices. |
+
+`WorkflowRuntime` requires an injected `WorkflowPolicyPort`. Its core no longer
+statically imports `guarded-coding.ts`, including type imports. The composition
+root supplies `defaultGuardedCodingPolicy` for `direct`, `guarded-coding`,
+`research-iteration` and `custom`; the default run policy remains `guarded-coding`.
+Policy defaults, scope evaluation, critic decisions/prompts/verdicts and delivery
+cards cross that port. This is a bounded dependency inversion: isolation checks,
+reset-and-retry, diff-growth fuse, leases and approval transitions remain owned
+by Runtime. A replacement policy does not replace those execution mechanisms.
+The Web Console belongs to Interface Plane, not Core Runtime Plane.
+
+### SQLite state ownership
+
+The six main-instance-related stores below may be created by their respective
+features or indexers; they are not necessarily all present in every installation.
+Paths are relative to the instance state directory unless stated otherwise.
+
+| Database | State responsibility / authority |
+| --- | --- |
+| `devspace.sqlite` | Main application/control-plane state, including OAuth identities and workspace/node/task metadata. |
+| `coding-workflows.sqlite` | Coding workflow checkpoints, evidence, councils, workflow runs and resource leases. |
+| `command-workbench.db` | Command workbench sessions, messages and recorded tool calls/results. |
+| `completion-mailbox.sqlite` | Completion notices and their delivery/acknowledgement state; not the execution result authority. |
+| `observability/history.sqlite` | Archived diagnostic events, spans and metrics; an observation index, not workflow truth. |
+| `observability/conversation-labels.sqlite` | Explicit conversation labels and request associations with recorded provenance. |
+| Optional separate monitor: `statistics.sqlite` | `scripts/console-monitor.ts` stores sampled monitor statistics under its monitor directory; independent from the six main-instance stores. |
+
+Single authority means **one authoritative owner per state category**, not one
+SQLite file and not a transaction spanning these databases. Observation indexes
+and delivery notices do not become competing execution-state authorities.
+Separate workflow/OAuth migration domains reduce coupling; migration isolation
+does not guarantee rollback to arbitrary older code or schemas. Compatibility
+must be verified for the specific release and preserved state.
+`deploy/backup-owner-state.py` explicitly performs online SQLite backups only
+for `devspace.sqlite` and, when present, `coding-workflows.sqlite`. It does not
+provide a coordinated online backup of all stores listed here; additional stores
+need their own retention/recovery arrangements. No backup behavior is changed
+by this architecture clarification.
 
 ## Core principles
 
@@ -57,7 +79,7 @@ verifiable evidence.
    duration/round caps. Support unified persistent workflows combining
    `command`, `agent`, `verify`, `review`, and `approval` steps—including
    iterative research/simulation loops.
-3. **Four-layer quality & anti-rot defense.**
+3. **Four complementary quality & anti-rot defenses.**
    Combine (1) execution constraints, (2) evidence-backed verification
    (`verificationFingerprint` + `Goal Finish Gate`), (3) risk-adaptive
    heterogeneous review (`Worker ≠ Critic`, separating hard `BLOCK` defects
@@ -68,8 +90,8 @@ verifiable evidence.
    edge while preserving independent business states (`working`, `waiting`,
    `input_required`, `completed`, `failed`, `cancelled`) and Goal Finish Gate
    semantics.
-5. **Single authoritative state source & fail-closed continuity.**
-   Never split task truth across divergent databases or replay uncertain
+5. **Single authority per state category & fail-closed continuity.**
+   Never duplicate authoritative task truth across divergent stores or replay uncertain
    non-idempotent writes on restart/disconnect. Distinguish recoverable wait
    states (e.g., known rate-limit windows) from `input_required` escalations.
 6. **Deep stable infra, disciplined maintenance surface.**

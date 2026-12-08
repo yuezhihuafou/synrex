@@ -18,6 +18,26 @@ export function databasePath(stateDir: string): string {
   return join(stateDir, "devspace.sqlite");
 }
 
+/** Borrow an existing owner database without provisioning or migrating it. */
+export function openReadOnlyDatabase(stateDir: string, options: { timeoutMs?: number } = {}): SqliteDatabase {
+  return new Database(databasePath(stateDir), {
+    readonly: true, fileMustExist: true, timeout: options.timeoutMs ?? 5000,
+  });
+}
+
+/** Existing-file writer; the caller owns its lifetime and optional feature tables. */
+export function openExistingWritableDatabase(stateDir: string, options: { timeoutMs?: number } = {}): SqliteDatabase {
+  const timeout = options.timeoutMs ?? 5000;
+  const sqlite = new Database(databasePath(stateDir), { fileMustExist: true, timeout });
+  try {
+    sqlite.pragma(`busy_timeout = ${timeout}`);
+    return sqlite;
+  } catch (error) {
+    sqlite.close();
+    throw error;
+  }
+}
+
 export function openDatabase(stateDir: string): DatabaseHandle {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);

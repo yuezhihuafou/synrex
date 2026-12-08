@@ -28,6 +28,12 @@ import { withCodingWorkflowStore, type ExecutionContract, type WorkflowRunPolicy
 import type { WorkflowRuntime } from "./workflow-runtime.js";
 import type { DesignCouncilRunner } from "./design-council.js";
 import { AccessDeniedError, assertCanonicalAllowedPath, browseAllowedWorkspaces } from "./roots.js";
+import { previewDelivery, exportDeliveryPatch, mergeDelivery, cleanupDeliveryWorktree, type DeliveryContext } from "./delivery/worktree-delivery.js";
+import { hasActiveDurableTaskMarker } from "./workspace-lifecycle.js";
+import { verificationFingerprint } from "./coding-workflows.js";
+import { createLocalAgentClient } from "./local-agent-client.js";
+import { createWorkspaceStoreResult, closeWorkspaceStoreResult } from "./workspace-store.js";
+import { execFileSync } from "node:child_process";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
@@ -891,6 +897,73 @@ export function registerSynrexConsole(
       res.status(400).json({ error: error instanceof Error ? error.message : "Failed to start workflow run" });
     }
   });
+
+  const deliveryContext = (runId: string): DeliveryContext => {
+    if (!options.workflowRuntime) throw Error("WorkflowRuntime unavailable");
+    const { run, continuity } = options.workflowRuntime.getRunStatus(runId);
+    const row = listWorktreeLifecycle(config.stateDir).find(r => r.workspaceId === run.workspaceId && r.path === run.workspaceRoot);
+    if (!row?.sourceRoot || !config.worktreeRoot) throw Error("Registered isolated workspace required");
+    const fingerprint = verificationFingerprint(run.workspaceRoot, ["."]);
+    if (!fingerprint) throw Error("Verification fingerprint unavailable");
+    return {
+      stateDir: config.stateDir, runId, workspaceId: row.workspaceId,
+      sourceRoot: row.sourceRoot, worktreeRoot: row.path, managedRoot: config.worktreeRoot,
+      allowedRoots: config.allowedRoots, verificationFingerprint: fingerprint,
+      targetRef: execFileSync("git", ["-C", row.sourceRoot, "symbolic-ref", "HEAD"], { encoding: "utf8", timeout: 5000 }).trim(),
+      approved: run.status === "completed" && continuity.status === "satisfied" && run.steps.some(step => step.kind === "approval" && step.governanceTier === "L2"
+        && run.stepOutcomes.some(out => out.stepId === step.id && out.status === "completed")),
+      activityBlockers: async () => {
+        const blockers: string[] = [];
+        const current = options.workflowRuntime!.getRunStatus(runId).run;
+        if (!["completed", "failed", "cancelled"].includes(current.status)) blockers.push("Workflow active or unknown");
+        const detail = await inspectWorktreeLifecycle(config.stateDir, row.workspaceId);
+        if (!detail || detail.leases > 0 || detail.status === "active" || detail.status === "protected") blockers.push("Active lease/workflow or unknown workspace ownership");
+        if (!detail || detail.processScan !== "best_effort" || detail.processes.length) blockers.push("Active process or unknown process state");
+        if (hasActiveDurableTaskMarker(row.path)) blockers.push("Active durable task");
+        try {
+          const agents = await createLocalAgentClient(config).list({ workspaceRoot: row.path, workspaceId: row.workspaceId }, { existingOnly: true });
+          if (agents.isErr() || agents.value.some(a => !["idle", "stopped", "error"].includes(a.status))) blockers.push("Active agent or unknown agent state");
+        } catch { blockers.push("Unknown agent state"); }
+        return blockers;
+      },
+      markCleaned: () => {
+        const store = createWorkspaceStoreResult(config.stateDir).unwrap();
+        try { store.markSessionPruned(row.workspaceId).unwrap(); }
+        finally { closeWorkspaceStoreResult(store).unwrap(); }
+      },
+      claimCleanup: () => {
+        const store = createWorkspaceStoreResult(config.stateDir).unwrap();
+        try {
+          if (!store.claimStaleForGc(row.workspaceId, row.lastUsedAt).unwrap()) throw Error("Workspace changed before cleanup claim");
+        } catch (error) { closeWorkspaceStoreResult(store).unwrap(); throw error; }
+        return () => {
+          try { store.releaseGcClaim(row.workspaceId).unwrap(); }
+          finally { closeWorkspaceStoreResult(store).unwrap(); }
+        };
+      },
+    };
+  };
+  for (const action of ["preview", "export-patch", "merge", "cleanup"] as const) {
+    const handler = async (req: Request, res: Response) => {
+      const originOk = action === "preview"
+        ? req.header("origin") === expectedOrigin || (!req.header("origin") && req.header("sec-fetch-site") === "same-origin")
+        : sameOrigin(req);
+      if (!originOk) { res.status(403).json({ error: "Origin rejected" }); return; }
+      const id = String(req.params.runId ?? "");
+      if (!runIdPattern.test(id)) { res.status(400).json({ error: "Invalid workflow run ID" }); return; }
+      try {
+        const context = deliveryContext(id);
+        const result = action === "preview" ? await previewDelivery(context)
+          : action === "export-patch" ? await exportDeliveryPatch(context)
+          : action === "merge" ? await mergeDelivery(context, req.body)
+          : await cleanupDeliveryWorktree(context);
+        res.json(result);
+      } catch (error) { res.status(409).json({ error: error instanceof Error ? error.message : "Delivery refused" }); }
+    };
+    const route = `/console/api/workflows/runs/:runId/delivery/${action}`;
+    if (action === "preview") app.get(route, auth, handler);
+    else app.post(route, auth, express.json({ limit: "8kb" }), handler);
+  }
 
   app.get("/console/api/workflows/runs/:runId", auth, (req, res) => {
     const runId = String(req.params.runId ?? "");

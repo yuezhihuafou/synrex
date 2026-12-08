@@ -5,6 +5,8 @@ import type { LocalAgentProvider } from "./local-agent-profiles.js";
 export type LocalAgentWriteMode = "read_only" | "allowed" | "full_access";
 
 export interface LocalAgentRunInput {
+  ephemeral?: boolean;
+  signal?: AbortSignal;
   prompt: string;
   workspaceRoot: string;
   providerSessionId?: string;
@@ -55,6 +57,7 @@ export interface LocalAgentRuntimeContext {
  * identity used when a later runtime is created.
  */
 export interface LocalAgentRuntime {
+  archiveSession?(providerSessionId: string): Promise<AgentArchiveResult>;
   readonly provider: LocalAgentProvider;
   run(
     input: LocalAgentRunInput,
@@ -70,4 +73,10 @@ export interface LocalAgentDriver {
   runtimeKey(context: LocalAgentRuntimeContext): string;
   createRuntime(context: LocalAgentRuntimeContext): Promise<Result<LocalAgentRuntime, AgentProviderError>>;
   readonly idleTimeoutMs?: number;
+}
+
+export interface AgentArchiveResult {
+  archived: boolean;
+  supported: boolean;
+  note?: string;
 }

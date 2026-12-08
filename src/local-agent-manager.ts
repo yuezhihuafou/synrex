@@ -49,6 +49,7 @@ import {
 } from "./local-agent-config.js";
 
 export interface StartLocalAgentInput {
+  ephemeral?: boolean;
   target: string;
   prompt: string;
   workspaceRoot: string;
@@ -60,6 +61,7 @@ export interface StartLocalAgentInput {
 }
 
 export interface RunOverrides {
+  ephemeral?: boolean;
   model?: string;
   effort?: string;
   writeMode?: LocalAgentWriteMode;
@@ -89,6 +91,13 @@ export type AgentContinueError = AgentStartError;
 export type AgentLookupError = AgentTargetError | AgentScopeError | AgentStoreError;
 export type AgentListError = AgentScopeError | AgentStoreError;
 
+export interface AgentCancelResult {
+  record: LocalAgentRecord | null;
+  cancelled: boolean;
+  terminationConfirmed: boolean;
+  note?: string;
+}
+
 /**
  * Owns one durable Synrex agent's turn lifecycle. Provider runtimes remain
  * below this seam; this class only translates records into provider inputs and
@@ -107,6 +116,47 @@ export class LocalAgentManager {
   private readonly evidenceStore?: LocalAgentEvidenceStore;
   private readonly contextPacks?: LocalAgentContextPacks;
   private readonly activeTurns = new Map<string, Promise<void>>();
+  private readonly controllers = new Map<string, AbortController>();
+
+  async archive(id: string, scope: LocalAgentWorkspaceScope) {
+    const existing = this.get(id, scope);
+    if (existing.isErr()) return existing;
+    const record = existing.value;
+    if (this.activeTurns.has(id) || ["running", "starting"].includes(record.status)) {
+      return Result.ok({ archived: false, supported: true, note: "Agent termination is not confirmed." });
+    }
+    const driver = this.drivers.get(record.provider);
+    if (!driver || !record.providerSessionId) return Result.ok({ archived: false, supported: false, note: "No provider session." });
+    const archive = this.pool.archiveSession(driver, {
+      agentId: id, provider: record.provider, workspaceRoot: record.workspaceRoot,
+      providerSessionId: record.providerSessionId, agentDir: this.agentDir,
+    });
+    const guard = archive.then(() => {}, () => {});
+    this.activeTurns.set(id, guard);
+    try { return Result.ok(await archive); }
+    finally { if (this.activeTurns.get(id) === guard) this.activeTurns.delete(id); }
+  }
+
+  async cancel(id: string, scope: LocalAgentWorkspaceScope, reason = "Cancelled by operator."): Promise<BetterResult<AgentCancelResult, AgentLookupError>> {
+    const existing = this.get(id, scope);
+    if (existing.isErr()) return existing;
+    const turn = this.activeTurns.get(id);
+    if (!turn) {
+      const confirmed = !["running", "starting"].includes(existing.value.status);
+      return Result.ok({ record: existing.value, cancelled: existing.value.errorCode === "cancelled", terminationConfirmed: confirmed });
+    }
+    this.controllers.get(id)?.abort(reason);
+    let timer: NodeJS.Timeout | undefined;
+    const confirmed = await Promise.race([
+      turn.then(() => true, () => true),
+      new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 7_000); }),
+    ]);
+    clearTimeout(timer);
+    const current = this.get(id, scope);
+    if (current.isErr()) return current;
+    return Result.ok({ record: current.value, cancelled: true, terminationConfirmed: confirmed,
+      ...(!confirmed ? { note: "Cancellation requested; provider termination has not been confirmed." } : {}) });
+  }
   private accepting = true;
   private closePromise?: Promise<void>;
 
@@ -176,6 +226,7 @@ export class LocalAgentManager {
         model: target.model,
         effort: target.effort,
         writeMode: input.writeMode,
+        ephemeral: input.ephemeral,
         context: input.context,
       }, input.workspaceId);
     });
@@ -313,6 +364,7 @@ export class LocalAgentManager {
     });
     if (updated.isErr()) return updated;
     this.recordEvent(record.id, "turn_started", { label: record.provider });
+    this.controllers.set(record.id, new AbortController());
     // Defer invocation until after the tracking entry is visible. This keeps
     // cleanup correct even if runTurn later gains a synchronous completion path.
     const turn = Promise.resolve().then(() => (
@@ -420,7 +472,10 @@ export class LocalAgentManager {
           this.recordEvent(record.id, "progress", { label: event.label, ...event.usage });
         },
       };
+      input.value.signal = this.controllers.get(record.id)?.signal;
+      input.value.signal?.throwIfAborted();
       const result = await this.pool.run(driver.value, context, input.value, callbacks);
+      if (input.value.signal?.aborted) return;
       if (result.isErr()) {
         this.persistRunError(record, result.error, startedAt, beforeGit);
         return;
@@ -459,6 +514,7 @@ export class LocalAgentManager {
         durationMs: Math.max(0, Date.now() - startedAt),
       });
     } catch (error) {
+      if (this.controllers.get(record.id)?.signal.aborted) return;
       if (isLocalAgentError(error)) {
         this.persistRunError(record, error, startedAt, beforeGit);
         return;
@@ -490,6 +546,13 @@ export class LocalAgentManager {
       });
       throw error;
     } finally {
+      const controller = this.controllers.get(record.id);
+      if (controller?.signal.aborted) {
+        this.store.updateResult(record.id, { status: "stopped", errorCode: "cancelled", errorRetryable: false,
+          error: String(controller.signal.reason ?? "Cancelled") });
+        this.recordEvent(record.id, "turn_failed", { label: "cancelled", durationMs: Math.max(0, Date.now() - startedAt) });
+      }
+      this.controllers.delete(record.id);
       this.activeTurns.delete(record.id);
     }
   }
@@ -598,6 +661,7 @@ export class LocalAgentManager {
       workspaceRoot: record.workspaceRoot,
       providerSessionId: record.providerSessionId,
       writeMode: overrides.writeMode ?? "allowed",
+      ephemeral: overrides.ephemeral,
       model: record.model ?? profile?.model,
       effort: record.effort ?? profile?.effort,
       modelOverrideRequested: overrides.model !== undefined,

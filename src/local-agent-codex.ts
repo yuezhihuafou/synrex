@@ -75,6 +75,8 @@ export function parseCodexVersion(output: string | undefined): string | undefine
 }
 
 export interface CodexAppServerRuntimeOptions {
+  /** Process injection for transport tests; production always spawns app-server. */
+  createProcess?: () => ChildProcessWithoutNullStreams;
   command: string;
   env: NodeJS.ProcessEnv;
   version?: string;
@@ -88,7 +90,7 @@ export class CodexAppServerRuntime implements LocalAgentRuntime {
   private closePromise?: Promise<void>;
 
   constructor(private readonly options: CodexAppServerRuntimeOptions) {
-    this.child = spawn(options.command, ["app-server"], {
+    this.child = options.createProcess?.() ?? spawn(options.command, ["app-server"], {
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
@@ -130,10 +132,17 @@ export class CodexAppServerRuntime implements LocalAgentRuntime {
             message: "Codex app-server is not running.",
           });
         }
-        const threadResponse = await this.rpc.request(
-          input.providerSessionId ? "thread/resume" : "thread/start",
-          threadParams(input),
-        );
+        input.signal?.throwIfAborted();
+        const method = input.providerSessionId ? "thread/resume" : "thread/start";
+        const params = threadParams(input);
+        let threadResponse: unknown;
+        try { threadResponse = await this.rpc.request(method, params); }
+        catch (error) {
+          if (method !== "thread/start" || params.ephemeral === undefined
+            || !/unknown (?:field|parameter).*ephemeral|ephemeral.*(?:unknown|unexpected|unsupported)/i.test(errorMessage(error))) throw error;
+          delete params.ephemeral;
+          threadResponse = await this.rpc.request(method, params);
+        }
         const threadId = readString(asRecord(threadResponse)?.thread, "id");
         if (!threadId) {
           throw new AgentProviderProtocolError({
@@ -147,7 +156,8 @@ export class CodexAppServerRuntime implements LocalAgentRuntime {
         }
 
         await callbacks?.onSessionId?.(threadId);
-        const completed = await this.rpc.runTurn(threadId, turnParams(input, threadId));
+        input.signal?.throwIfAborted();
+        const completed = await this.rpc.runTurn(threadId, turnParams(input, threadId), input.signal);
         const parsed = parseCompletedTurn(completed.event.params, completed.items);
         if (parsed.failure) {
           throw new AgentProviderExecutionError({
@@ -179,10 +189,23 @@ export class CodexAppServerRuntime implements LocalAgentRuntime {
     });
   }
 
+  async archiveSession(providerSessionId: string) {
+    try {
+      await this.rpc.request("thread/archive", { threadId: providerSessionId }, 3_000);
+      return { archived: true, supported: true };
+    } catch (error) {
+      const note = errorMessage(error);
+      if (/already.*archived/i.test(note)) return { archived: true, supported: true };
+      return { archived: false, supported: !/UNKNOWN_METHOD|method not found|-32601/i.test(note), note };
+    } finally {
+      await this.releaseSession(providerSessionId);
+    }
+  }
+
   async releaseSession(providerSessionId: string): Promise<void> {
     if (!this.alive) return;
     try {
-      await this.rpc.request("thread/unsubscribe", { threadId: providerSessionId });
+      await this.rpc.request("thread/unsubscribe", { threadId: providerSessionId }, 3_000);
     } catch {
       // Unsubscribe is an optimization; persisted thread identity remains valid.
     }
@@ -351,20 +374,26 @@ class CodexAppServerRpc {
     });
   }
 
-  request(method: string, params?: unknown): Promise<unknown> {
+  request(method: string, params?: unknown, timeoutMs?: number): Promise<unknown> {
     if (this.fatalError) return Promise.reject(this.fatalError);
     const id = String(this.nextId++);
+    let timer: NodeJS.Timeout | undefined;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
+      if (timeoutMs) timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${method} timed out; outcome unknown`));
+      }, timeoutMs);
       this.write({ id, method, ...(params === undefined ? {} : { params }) });
-    });
+    }).finally(() => clearTimeout(timer));
   }
 
   notify(method: string, params?: unknown): void {
     this.write({ method, ...(params === undefined ? {} : { params }) });
   }
 
-  async runTurn(threadId: string, params: unknown): Promise<CodexTurnResult> {
+  async runTurn(threadId: string, params: unknown, signal?: AbortSignal): Promise<CodexTurnResult> {
+    signal?.throwIfAborted();
     if (this.fatalError) throw this.fatalError;
     if (this.turns.has(threadId)) throw new Error(`Codex thread ${threadId} already has an active turn.`);
     let resolveTurn!: (result: CodexTurnResult) => void;
@@ -380,12 +409,21 @@ class CodexAppServerRpc {
       reject: rejectTurn,
     };
     this.turns.set(threadId, turn);
+    const interrupt = () => {
+      if (turn.turnId && !turn.completed) {
+        // An interrupt acknowledgment is not termination: still await turn/completed.
+        void this.request("turn/interrupt", { threadId, turnId: turn.turnId }).catch(() => {});
+      }
+    };
+    signal?.addEventListener("abort", interrupt, { once: true });
     try {
       const response = await this.request("turn/start", params);
       turn.turnId = readString(asRecord(response)?.turn, "id");
+      if (signal?.aborted) interrupt();
       if (turn.completed) return { event: turn.completed, items: turn.items };
       return await completion;
     } finally {
+      signal?.removeEventListener("abort", interrupt);
       if (this.turns.get(threadId) === turn) this.turns.delete(threadId);
     }
   }
@@ -458,6 +496,7 @@ class CodexAppServerRpc {
 
 function threadParams(input: LocalAgentRunInput): Record<string, unknown> {
   return {
+    ...(!input.providerSessionId && input.ephemeral !== undefined ? { ephemeral: input.ephemeral } : {}),
     ...(input.providerSessionId ? { threadId: input.providerSessionId } : {}),
     cwd: input.workspaceRoot,
     approvalPolicy: "never",

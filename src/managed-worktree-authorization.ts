@@ -1,6 +1,6 @@
-import Database from "better-sqlite3";
+import { openReadOnlyDatabase } from "./db/client.js";
 import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { AccessDeniedError, assertAllowedPath, isPathInsideRoot } from "./roots.js";
 
 /** The same one-owner directory registry used by the MCP WorkspaceRegistry. */
@@ -38,9 +38,7 @@ export function authorizeAgentWorkspaceRoot(input: {
     const policy = input.managedWorktrees;
     if (!policy || !isPathInsideRoot(root, canonical(policy.worktreeRoot))) throw cause;
     try {
-      const db = new Database(join(policy.stateDir, "devspace.sqlite"), {
-        readonly: true, fileMustExist: true,
-      });
+      const db = openReadOnlyDatabase(policy.stateDir);
       let session: {
         root: string; source_root: string | null;
         mode: string; managed: string; status: string;

@@ -1,5 +1,38 @@
 # Synrex: product boundary and delivery roadmap
 
+## V2.4 delivery truth table — Phase A–C source candidate, 2026-12-09
+
+This table separates source availability from deployment. Historical records
+below retain their original dates and do not establish the current live release.
+Phase C work does not commit/push source, modify DB migration schemas, or touch
+production services. Determine any node's actual deployment from its pinned
+service ExecStart and release manifest in a separately authorized operation.
+
+| Capability | Source present | Isolated QA verified | Named node deployed | Real client verified |
+| --- | --- | --- | --- | --- |
+| Phase A: policy port and acyclic graph | Yes, retained | Local architecture/type gates; no new packaged QA claim | Not verified for this candidate | Not verified for this candidate |
+| Phase B: ExecutionEventBus, optional bwrap, scoped cancellation | Yes, retained | Focused local regression; bwrap host availability remains separate | Not verified for this candidate | Not verified for this candidate |
+| Phase C: ephemeral and terminal auto-archive | Yes | Injected RPC tests, including legacy fallback; not live Codex account QA | Not deployed in this task | Not verified |
+| Phase C: delivery preview/Patch/FF/cleanup | Yes | Disposable Git repositories and in-process owner/CSRF handler tests; socket HTTP QA blocked by sandbox EPERM | Not deployed in this task | Not verified |
+| Phase C: split Cockpit, one polling scheduler | Yes | Typecheck and production asset build; browser acceptance remains separate | Not deployed in this task | Not verified |
+| Phase C: owner-guard reason codes and independent health dimensions | Yes | Python fixtures; no live service probe | Not deployed in this task | Not applicable |
+
+Direct merge v1 requires committed candidate changes and a clean source checkout;
+uncommitted tracked/untracked changes can be exported as a durable binary Patch.
+Ignored target files that obstruct candidate writes block merge. Cleanup refuses unknown activity
+and undelivered content; no force deletion, stash, reset, push or deployment is
+part of this delivery API.
+
+Validation environment note: TCP and Unix socket listeners are prohibited here,
+so Console HTTP and daemon socket integration suites cannot run to acceptance.
+Injected RPC and in-process handler checks are narrower evidence. The build uses
+`node --import tsx` for build metadata to avoid the `tsx` CLI's unnecessary IPC
+listener. Local pnpm 11 checks use `--config.verify-deps-before-run=false` against
+already installed dependencies because its automatic install needs a nonwritable
+external package-store database; dependency declarations and lockfiles are unchanged.
+
+## Historical delivery records
+
 **2026-10-27 Subagent delegation follow-up (source candidate):** The compact
 MCP task-level delegation rule and detailed managed Subagent Skill now favor
 bounded independent multi-file work, with explicit session/Context Pack reuse

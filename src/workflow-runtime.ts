@@ -1,11 +1,12 @@
 import { execFile, execFileSync } from "node:child_process";
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { ArchitectureModelManager } from "./architecture-model.js";
 import {
   withCodingWorkflowStore,
   type CodingWorkflow,
+  type CodingWorkflowStore,
   type ResourceLease,
   type WorkflowRunBudget,
   type WorkflowRunGuardrails,
@@ -16,23 +17,14 @@ import {
 } from "./coding-workflows.js";
 import type { DurableTaskManager } from "./durable-tasks.js";
 import { waitForTaskChange } from "./durable-task-wait.js";
+import type { ExecutionEventBus } from "./execution-events.js";
 import { RuntimeEventNotifier } from "./event-notifier.js";
 import { assessGoal, type GoalContinuity } from "./goal-continuity.js";
 import { verificationCommand, verificationScope } from "./goal-continuity-runtime.js";
-import {
-  buildCriticPrompt,
-  buildDeliveryCard,
-  classifyProviderError,
-  errorSignature,
-  evaluateScopeGuardrails,
-  mapRunStatusToMcpTask,
-  parseCriticVerdict,
-  resolvePolicyDefaults,
-  shouldRunHeterogeneousCritic,
-  type CriticVerdict,
-  type DeliveryCard,
-  type ScopeGuardEvaluation,
-} from "./guarded-coding.js";
+import type { WorkflowPolicyPort, CriticVerdict, DeliveryCard, ScopeGuardEvaluation } from "./workflow-policy-port.js";
+import { errorSignature, classifyProviderError, classifyExecutionError, type ExecutionErrorCode } from "./workflow-runtime-utils.js";
+import { mapRunStatusToMcpTask } from "./workflow-task-status.js";
+import { prepareSandboxedCommand, sandboxCommandLine, type CommandSandboxProfile, type CommandSandboxEvidence } from "./command-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -49,6 +41,10 @@ export interface AgentExecutionRequest {
 }
 
 export interface AgentExecutionResult {
+  errorCode?: ExecutionErrorCode;
+  retryable?: boolean;
+  provider?: string;
+  terminationConfirmed?: boolean;
   status: "completed" | "failed";
   agentId?: string;
   responseText: string;
@@ -65,6 +61,7 @@ export interface AgentExecutorPort {
 }
 
 export interface CommandExecutionRequest {
+  sandboxProfile?: CommandSandboxProfile;
   command: string;
   cwd: string;
   workspaceRoot: string;
@@ -75,6 +72,7 @@ export interface CommandExecutionRequest {
 }
 
 export interface CommandExecutionResult {
+  sandboxEvidence?: CommandSandboxEvidence;
   exitCode: number | null;
   output: string;
   taskId?: string;
@@ -113,12 +111,14 @@ export interface WorkflowRunStatusView {
 }
 
 export interface WorkflowRuntimeOptions {
+  policyPort: WorkflowPolicyPort;
   stateDir: string;
   worktreeRoot?: string;
   agentExecutor?: AgentExecutorPort;
   commandExecutor?: CommandExecutorPort;
   durableTasks?: Pick<DurableTaskManager, "available" | "start" | "get" | "cancel">;
   notifier?: RuntimeEventNotifier;
+  eventBus?: ExecutionEventBus;
   architectureChecker?: (workspaceRoot: string) => Promise<{ ok: boolean; errors: string[] }>;
   leaseTtlMs?: number;
   resourceRetryMs?: number;
@@ -142,10 +142,12 @@ export function isManagedIsolatedWorktree(workspaceRoot: string, worktreeRoot?: 
 }
 
 export class WorkflowRuntime {
+  private readonly policyPort: WorkflowPolicyPort;
   private readonly stateDir: string;
   private readonly worktreeRoot?: string;
   private readonly agentExecutor?: AgentExecutorPort;
   private readonly commandExecutor: CommandExecutorPort;
+  private readonly eventBus?: ExecutionEventBus;
   private readonly notifier: RuntimeEventNotifier;
   private readonly architectureChecker: (workspaceRoot: string) => Promise<{ ok: boolean; errors: string[] }>;
   private readonly leaseTtlMs: number;
@@ -155,6 +157,8 @@ export class WorkflowRuntime {
   private closed = false;
 
   constructor(options: WorkflowRuntimeOptions) {
+    this.eventBus = options.eventBus;
+    this.policyPort = options.policyPort;
     this.stateDir = options.stateDir;
     this.worktreeRoot = options.worktreeRoot;
     this.agentExecutor = options.agentExecutor;
@@ -171,6 +175,7 @@ export class WorkflowRuntime {
    */
   reconcileOnStartup(): WorkflowRunRecord[] {
     const reconciled = withCodingWorkflowStore(this.stateDir, (store) => store.reconcileInterruptedRuns());
+    for (const run of reconciled) this.publishRun(run, "working");
     const waiting = withCodingWorkflowStore(this.stateDir, (store) =>
       store.listRuns({ includeTerminal: false, limit: 100 }).filter((run) => run.status === "waiting"),
     );
@@ -187,7 +192,7 @@ export class WorkflowRuntime {
     validateStepSpecs(input.steps);
 
     const policy: WorkflowRunPolicy = input.policy ?? "guarded-coding";
-    const { budget, guardrails } = resolvePolicyDefaults(policy, input.budget, input.guardrails);
+    const { budget, guardrails } = this.policyPort.resolvePolicyDefaults(policy, input.budget, input.guardrails);
 
     const record = withCodingWorkflowStore(this.stateDir, (store) => {
       let workflowId = input.workflowId;
@@ -216,6 +221,7 @@ export class WorkflowRuntime {
       });
     });
 
+    this.publishRun(record);
     this.launchLoop(record.runId);
     return record;
   }
@@ -226,8 +232,8 @@ export class WorkflowRuntime {
       if (!run) throw new Error(`Workflow run ${runId} was not found.`);
       const workflow = store.getRequired(run.workflowId, run.workspaceRoot);
       const continuity = assessGoal(workflow, store.evidence(workflow.workflowId, run.workspaceRoot));
-      const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
-      const deliveryCard = (run.deliveryCard as DeliveryCard | undefined) ?? buildDeliveryCard({
+      const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+      const deliveryCard = (run.deliveryCard as DeliveryCard | undefined) ?? this.policyPort.buildDeliveryCard({
         run,
         workflow,
         goal: continuity,
@@ -271,7 +277,7 @@ export class WorkflowRuntime {
           });
         }
         store.releaseHolderResourceLeases(run.runId);
-        return store.updateRun(run.runId, {
+        return this.updateRun(store, run.runId, {
           status: "cancelled",
           stepOutcomes: outcomes,
           pendingApproval: null,
@@ -292,7 +298,7 @@ export class WorkflowRuntime {
           finishedAt: now,
         });
       }
-      return store.updateRun(run.runId, {
+      return this.updateRun(store, run.runId, {
         status: "working",
         currentStepIndex: advanceIndex,
         stepOutcomes: outcomes,
@@ -327,7 +333,7 @@ export class WorkflowRuntime {
       if (!run) throw new Error(`Workflow run ${runId} was not found.`);
       store.releaseHolderResourceLeases(run.runId);
       if (run.status === "completed" || run.status === "cancelled") return run;
-      return store.updateRun(run.runId, {
+      return this.updateRun(store, run.runId, {
         status: "cancelled",
         pendingApproval: null,
         resumeAfter: null,
@@ -392,7 +398,7 @@ export class WorkflowRuntime {
       const run = withCodingWorkflowStore(this.stateDir, (store) => store.getRunById(runId));
       if (!run || run.status !== "waiting") return;
       withCodingWorkflowStore(this.stateDir, (store) =>
-        store.updateRun(runId, { status: "working", resumeAfter: null }),
+        this.updateRun(store, runId, { status: "working", resumeAfter: null }),
       );
       this.launchLoop(runId);
     }, bounded);
@@ -406,11 +412,17 @@ export class WorkflowRuntime {
     const promise = this.executeLoop(runId, controller.signal)
       .catch((error) => {
         if (controller.signal.aborted) return;
+        const current = withCodingWorkflowStore(this.stateDir, store => store.getRunById(runId));
+        if (current?.status === "input_required") return;
         const message = error instanceof Error ? error.message : String(error);
         const failed = withCodingWorkflowStore(this.stateDir, (store) => {
           store.releaseHolderResourceLeases(runId);
-          return store.updateRun(runId, {
+          return this.updateRun(store, runId, {
             status: "failed",
+            ...(current ? { stepOutcomes: [...current.stepOutcomes, {
+              stepId: current.steps[current.currentStepIndex]?.id ?? "execution", kind: current.steps[current.currentStepIndex]?.kind ?? "command",
+              status: "failed" as const, attempts: 1, error: message, ...classifyExecutionError(message), startedAt: new Date().toISOString(),
+            }] } : {}),
             error: message.slice(0, 1_500),
             summary: `Run failed unexpectedly: ${message.slice(0, 400)}`,
             finishedAt: new Date().toISOString(),
@@ -438,7 +450,8 @@ export class WorkflowRuntime {
         return { run, workflow };
       });
       if (!state) return;
-      const { run, workflow } = state;
+      let { run } = state;
+      const { workflow } = state;
       if (run.status !== "working") return;
 
       // Wall-clock budget check
@@ -459,10 +472,10 @@ export class WorkflowRuntime {
       if (run.currentStepIndex >= run.steps.length) {
         // Optional risk-adaptive Critic pass when policy enables it and no explicit review step ran
         const hasReviewOutcome = run.stepOutcomes.some((o) => o.kind === "review" && o.status === "completed");
-        const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+        const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
         const implicitCritic = !hasReviewOutcome
           && Boolean(run.guardrails.criticTarget)
-          && shouldRunHeterogeneousCritic({
+          && this.policyPort.shouldRunHeterogeneousCritic({
             policy: run.policy,
             guardrails: run.guardrails,
             riskLevel: scope.riskLevel,
@@ -540,7 +553,7 @@ export class WorkflowRuntime {
           if (/Resource lease busy/i.test(message)) {
             const resumeAt = new Date(Date.now() + this.resourceRetryMs).toISOString();
             withCodingWorkflowStore(this.stateDir, (store) =>
-              store.updateRun(run.runId, {
+              this.updateRun(store, run.runId, {
                 status: "waiting",
                 resumeAfter: resumeAt,
                 summary: `Waiting for resource lease ${step.resourceKey}: ${message}`,
@@ -579,6 +592,7 @@ export class WorkflowRuntime {
             }
           }
           const cmdResult = await this.commandExecutor.run({
+            sandboxProfile: step.sandboxProfile ?? run.guardrails.sandboxProfile ?? "none",
             command,
             cwd: step.workingDirectory ? `${run.workspaceRoot}/${step.workingDirectory}` : run.workspaceRoot,
             workspaceRoot: run.workspaceRoot,
@@ -587,7 +601,7 @@ export class WorkflowRuntime {
             signal,
             onTaskStarted: (taskId) => {
               withCodingWorkflowStore(this.stateDir, (store) =>
-                store.updateRun(run.runId, { activeTaskId: taskId }),
+                this.updateRun(store, run.runId, { activeTaskId: taskId }),
               );
             },
           });
@@ -628,13 +642,14 @@ export class WorkflowRuntime {
               attempts: 1,
               taskId: cmdResult.taskId,
               evidenceEventId: observed.eventId,
+              sandboxEvidence: cmdResult.sandboxEvidence,
               exitCode: cmdResult.exitCode ?? 0,
               summary: `Command passed (exit 0): ${command.slice(0, 120)}`,
               startedAt: stepStartedAt,
               finishedAt: new Date().toISOString(),
             };
             withCodingWorkflowStore(this.stateDir, (store) =>
-              store.updateRun(run.runId, {
+              this.updateRun(store, run.runId, {
                 currentStepIndex: run.currentStepIndex + 1,
                 stepOutcomes: [...run.stepOutcomes, outcome],
                 activeTaskId: null,
@@ -649,6 +664,10 @@ export class WorkflowRuntime {
 
           const failureDetail = archError
             ?? `Step ${step.id} failed (exit=${cmdResult.exitCode ?? "timeout"}): ${cmdResult.output.slice(-800)}`;
+          run = withCodingWorkflowStore(this.stateDir, store => this.updateRun(store, run.runId, {
+            stepOutcomes: [...run.stepOutcomes, { stepId: step.id, kind: step.kind, status: "failed", attempts: 1,
+              sandboxEvidence: cmdResult.sandboxEvidence, error: failureDetail, startedAt: stepStartedAt, finishedAt: new Date().toISOString() }],
+          }));
           const handled = this.handleReworkOrEscalate(
             run,
             workflow,
@@ -685,15 +704,31 @@ export class WorkflowRuntime {
             signal,
             timeoutMs: step.timeoutMs,
           });
+          if (agentResult.terminationConfirmed === false) {
+            run = withCodingWorkflowStore(this.stateDir, store => this.updateRun(store, run.runId, {
+              stepOutcomes: [...run.stepOutcomes, { stepId: step.id, kind: step.kind, status: "input_required", attempts: 1,
+                agentId: agentResult.agentId, errorCode: agentResult.errorCode, retryable: agentResult.retryable,
+                provider: agentResult.provider, terminationConfirmed: false, error: agentResult.error, startedAt: stepStartedAt }],
+            }));
+            const reason = `Agent ${agentResult.agentId ?? target} termination unconfirmed (${agentResult.errorCode ?? "unknown_outcome"}); reset-and-retry blocked. ${agentResult.error ?? ""}`;
+            const paused = this.pauseForInput(run, workflow, reason, "L2", lastCriticVerdict, lastCriticTarget);
+            await this.emitNotification(paused, "input_required", reason);
+            return;
+          }
           if (signal.aborted) return;
 
           if (agentResult.status === "failed") {
+            run = withCodingWorkflowStore(this.stateDir, store => this.updateRun(store, run.runId, {
+              stepOutcomes: [...run.stepOutcomes, { stepId: step.id, kind: step.kind, status: "failed", attempts: 1,
+                agentId: agentResult.agentId, errorCode: agentResult.errorCode, retryable: agentResult.retryable,
+                provider: agentResult.provider, terminationConfirmed: agentResult.terminationConfirmed, error: agentResult.error, startedAt: stepStartedAt }],
+            }));
             const errMsg = agentResult.error || agentResult.responseText || "Agent execution failed.";
             const classified = classifyProviderError(errMsg);
-            if ((classified.kind === "rate_limited" || classified.kind === "transient") && classified.retryAfterMs) {
+            if (agentResult.retryable !== false && (classified.kind === "rate_limited" || classified.kind === "transient") && classified.retryAfterMs) {
               const resumeAt = new Date(Date.now() + classified.retryAfterMs).toISOString();
               withCodingWorkflowStore(this.stateDir, (store) =>
-                store.updateRun(run.runId, {
+                this.updateRun(store, run.runId, {
                   status: "waiting",
                   resumeAfter: resumeAt,
                   activeAgentId: null,
@@ -704,11 +739,11 @@ export class WorkflowRuntime {
               this.scheduleResume(run.runId, classified.retryAfterMs);
               return;
             }
-            if (classified.kind === "auth_expired") {
+            if (classified.kind === "auth_expired" || agentResult.retryable === false) {
               const paused = this.pauseForInput(
                 run,
                 workflow,
-                `Provider authentication required for ${target}: ${errMsg.slice(0, 300)}`,
+                `Provider intervention required for ${target} (${agentResult.errorCode ?? classified.kind}): ${errMsg.slice(0, 300)}`,
                 "L1",
                 lastCriticVerdict,
                 lastCriticTarget,
@@ -732,7 +767,7 @@ export class WorkflowRuntime {
           }
 
           // Evaluate hard scope & test-tampering guardrails immediately after workspace_write agent step
-          const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+          const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
           if (step.writeMode !== "read_only" && !scope.ok) {
             const handled = this.handleReworkOrEscalate(
               run,
@@ -761,12 +796,14 @@ export class WorkflowRuntime {
             status: "completed",
             attempts: 1,
             agentId: agentResult.agentId,
+            provider: agentResult.provider,
+            terminationConfirmed: agentResult.terminationConfirmed,
             summary: agentResult.responseText.slice(0, 400) || `Agent ${target} completed step ${step.id}.`,
             startedAt: stepStartedAt,
             finishedAt: new Date().toISOString(),
           };
           withCodingWorkflowStore(this.stateDir, (store) =>
-            store.updateRun(run.runId, {
+            this.updateRun(store, run.runId, {
               currentStepIndex: run.currentStepIndex + 1,
               stepOutcomes: [...run.stepOutcomes, outcome],
               activeAgentId: null,
@@ -779,8 +816,8 @@ export class WorkflowRuntime {
         }
 
         if (step.kind === "review") {
-          const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
-          const shouldReview = shouldRunHeterogeneousCritic({
+          const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+          const shouldReview = this.policyPort.shouldRunHeterogeneousCritic({
             policy: run.policy,
             guardrails: run.guardrails,
             riskLevel: scope.riskLevel,
@@ -798,7 +835,7 @@ export class WorkflowRuntime {
               finishedAt: new Date().toISOString(),
             };
             withCodingWorkflowStore(this.stateDir, (store) =>
-              store.updateRun(run.runId, {
+              this.updateRun(store, run.runId, {
                 currentStepIndex: run.currentStepIndex + 1,
                 stepOutcomes: [...run.stepOutcomes, skippedOutcome],
               }),
@@ -852,7 +889,7 @@ export class WorkflowRuntime {
             finishedAt: new Date().toISOString(),
           };
           withCodingWorkflowStore(this.stateDir, (store) =>
-            store.updateRun(run.runId, {
+            this.updateRun(store, run.runId, {
               currentStepIndex: run.currentStepIndex + 1,
               stepOutcomes: [...run.stepOutcomes, outcome],
               summary: outcome.summary,
@@ -892,13 +929,13 @@ export class WorkflowRuntime {
         `Heterogeneous review violation on step ${step.id}: criticTarget (${criticTarget}) must differ from workerTarget (${workerTarget}).`,
       );
     }
-    const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+    const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
     const verificationSummary = run.stepOutcomes
       .filter((o) => o.kind === "verify" || o.kind === "command")
       .map((o) => `- ${o.stepId}: status=${o.status} exit=${o.exitCode ?? "n/a"} ${o.summary ?? ""}`)
       .join("\n") || "(no verification commands run yet)";
 
-    const prompt = step.prompt?.trim() || buildCriticPrompt({
+    const prompt = step.prompt?.trim() || this.policyPort.buildCriticPrompt({
       goal: workflow.goal,
       constraints: workflow.constraints,
       acceptanceCriteria: workflow.acceptanceCriteria,
@@ -918,11 +955,21 @@ export class WorkflowRuntime {
       timeoutMs: step.timeoutMs,
     });
 
+    if (result.terminationConfirmed === false) {
+      withCodingWorkflowStore(this.stateDir, store => this.updateRun(store, run.runId, {
+        stepOutcomes: [...run.stepOutcomes, { stepId: step.id, kind: "review", status: "input_required", attempts: 1,
+          agentId: result.agentId, provider: result.provider, errorCode: result.errorCode, retryable: false,
+          terminationConfirmed: false, error: result.error, startedAt: new Date().toISOString() }],
+      }));
+      this.pauseForInput(run, workflow, `Critic termination unconfirmed (${result.errorCode ?? "unknown_outcome"}); reset-and-retry blocked.`, "L2");
+      throw new Error("Critic termination unconfirmed; operator intervention required.");
+    }
+
     if (result.status === "failed") {
       throw new Error(`Critic ${criticTarget} failed: ${result.error || result.responseText}`);
     }
     return {
-      verdict: parseCriticVerdict(result.responseText),
+      verdict: this.policyPort.parseCriticVerdict(result.responseText),
       criticTarget,
       agentId: result.agentId,
     };
@@ -1012,7 +1059,7 @@ export class WorkflowRuntime {
     }
 
     withCodingWorkflowStore(this.stateDir, (store) =>
-      store.updateRun(run.runId, {
+      this.updateRun(store, run.runId, {
         currentStepIndex: prevAgentIndex,
         ...(extraOutcomes.length > 0 ? { stepOutcomes: [...run.stepOutcomes, ...extraOutcomes] } : {}),
         reworkRounds: run.reworkRounds + 1,
@@ -1042,7 +1089,7 @@ export class WorkflowRuntime {
     return withCodingWorkflowStore(this.stateDir, (store) => {
       store.releaseHolderResourceLeases(run.runId);
       const continuity = assessGoal(workflow, store.evidence(workflow.workflowId, run.workspaceRoot));
-      const scope = evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
+      const scope = this.policyPort.evaluateScopeGuardrails(run.workspaceRoot, run.guardrails);
       const draft: WorkflowRunRecord = {
         ...run,
         status: "input_required",
@@ -1055,7 +1102,7 @@ export class WorkflowRuntime {
         error: reason.slice(0, 1_000),
         summary: reason.slice(0, 400),
       };
-      const deliveryCard = buildDeliveryCard({
+      const deliveryCard = this.policyPort.buildDeliveryCard({
         run: draft,
         workflow,
         goal: continuity,
@@ -1063,7 +1110,7 @@ export class WorkflowRuntime {
         criticVerdict,
         criticTarget,
       });
-      return store.updateRun(run.runId, {
+      return this.updateRun(store, run.runId, {
         status: "input_required",
         activeTaskId: null,
         activeAgentId: null,
@@ -1095,7 +1142,7 @@ export class WorkflowRuntime {
         summary,
         finishedAt: now,
       };
-      const deliveryCard = buildDeliveryCard({
+      const deliveryCard = this.policyPort.buildDeliveryCard({
         run: completedDraft,
         workflow,
         goal: continuity,
@@ -1103,7 +1150,7 @@ export class WorkflowRuntime {
         criticVerdict,
         criticTarget,
       });
-      return store.updateRun(run.runId, {
+      return this.updateRun(store, run.runId, {
         status: "completed",
         activeTaskId: null,
         activeAgentId: null,
@@ -1114,6 +1161,22 @@ export class WorkflowRuntime {
         deliveryCard: deliveryCard as unknown as Record<string, unknown>,
         finishedAt: now,
       });
+    });
+  }
+
+  private updateRun(store: CodingWorkflowStore, runId: string, patch: Parameters<CodingWorkflowStore["updateRun"]>[1]): WorkflowRunRecord {
+    const previous = patch.status ? store.getRunById(runId)?.status : undefined;
+    const run = store.updateRun(runId, patch);
+    // updateRun's SQLite statement has committed; no enclosing store transaction.
+    if (patch.status && previous !== run.status) this.publishRun(run, previous);
+    return run;
+  }
+
+  private publishRun(run: WorkflowRunRecord, previousStatus?: WorkflowRunRecord["status"]): void {
+    this.eventBus?.publish({
+      type: "workflow.run.status", correlationId: run.runId, node: run.nodeAlias,
+      runId: run.runId, workflowId: run.workflowId, workspaceId: run.workspaceId,
+      status: run.status, previousStatus,
     });
   }
 
@@ -1174,17 +1237,20 @@ function findRewindAgentStepIndex(steps: readonly WorkflowStepSpec[], currentInd
   return -1;
 }
 
-function createDefaultCommandExecutor(
+export function createDefaultCommandExecutor(
   durableTasks?: Pick<DurableTaskManager, "available" | "start" | "get" | "cancel">,
 ): CommandExecutorPort {
   return {
     async run(request: CommandExecutionRequest): Promise<CommandExecutionResult> {
+      const plan = prepareSandboxedCommand({ command: "/bin/sh", args: [request.sandboxProfile && request.sandboxProfile !== "none" ? "-c" : "-lc", request.command],
+        workspaceRoot: request.workspaceRoot, cwd: request.cwd, profile: request.sandboxProfile });
+      const execute = async (): Promise<CommandExecutionResult> => {
       if (durableTasks?.available) {
         const snapshot = await durableTasks.start({
           workspaceId: request.workspaceId,
           workspaceRoot: request.workspaceRoot,
           cwd: request.cwd,
-          command: request.command,
+          command: plan.sandboxed ? sandboxCommandLine(plan) : request.command,
         }, 1_000);
         if (snapshot.taskId) {
           request.onTaskStarted?.(snapshot.taskId, snapshot.runId);
@@ -1224,7 +1290,8 @@ function createDefaultCommandExecutor(
       }
 
       try {
-        const { stdout, stderr } = await execFileAsync("/bin/sh", ["-lc", request.command], {
+        const { stdout, stderr } = await execFileAsync(plan.command, plan.args, {
+          env: plan.env,
           cwd: request.cwd,
           timeout: request.timeoutMs ?? 5 * 60_000,
           maxBuffer: 4 * 1024 * 1024,
@@ -1239,11 +1306,15 @@ function createDefaultCommandExecutor(
           timedOut: Boolean(err.killed),
         };
       }
+      };
+      try { return { ...await execute(), sandboxEvidence: plan.evidence }; }
+      finally { plan.cleanup(); }
     },
   };
 }
 
-async function defaultArchitectureCheck(workspaceRoot: string): Promise<{ ok: boolean; errors: string[] }> {
+export async function defaultArchitectureCheck(workspaceRoot: string): Promise<{ ok: boolean; errors: string[] }> {
+  if (!existsSync(join(workspaceRoot, ".devspace-architecture.json"))) return { ok: true, errors: [] };
   try {
     const manager = new ArchitectureModelManager();
     const issues = await manager.validate(workspaceRoot);
@@ -1251,7 +1322,7 @@ async function defaultArchitectureCheck(workspaceRoot: string): Promise<{ ok: bo
       .filter((item) => item.severity === "error")
       .map((item) => `${item.code}: ${item.message}`);
     return { ok: errors.length === 0, errors };
-  } catch {
-    return { ok: true, errors: [] };
+  } catch (error) {
+    return { ok: false, errors: [`architecture-checker-unavailable: ${error instanceof Error ? error.message : String(error)}`] };
   }
 }

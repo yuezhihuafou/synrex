@@ -4,7 +4,18 @@ import {
   mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import type { AgentContextMetrics } from "./local-agent-context-pack.js";
+import type { ProjectMemoryRecall } from "./project-memory-port.js";
+
+export interface AgentContextMetrics {
+  ref: string;
+  bytes: number;
+  sourceCount: number;
+  filesRead: number;
+  sourceCacheHits: number;
+  packReused: boolean;
+  memoryStatus: ProjectMemoryRecall["status"];
+  semanticCalls: number;
+}
 
 // Private execution artifacts, not a second workflow or model-memory store.
 const MAX_PROVIDER_ITEMS_BYTES = 256 * 1024;

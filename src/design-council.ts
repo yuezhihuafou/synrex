@@ -5,12 +5,14 @@ import { join } from "node:path";
 import {
   withCodingWorkflowStore,
   type CouncilMode,
+  type CodingWorkflowStore,
   type CouncilScopeMode,
   type CouncilPeerCritique,
   type CouncilProposal,
   type CouncilRecord,
   type ExecutionContract,
 } from "./coding-workflows.js";
+import type { ExecutionEventBus } from "./execution-events.js";
 import type { AgentExecutorPort } from "./workflow-runtime.js";
 
 export interface StartCouncilInput {
@@ -25,6 +27,7 @@ export interface StartCouncilInput {
 }
 
 export interface DesignCouncilRunnerOptions {
+  eventBus?: ExecutionEventBus;
   randomInt?: (max: number) => number;
   roundTimeoutMs?: number;
   stateDir: string;
@@ -292,6 +295,7 @@ export function parseChairContract(
 }
 
 export class DesignCouncilRunner {
+  private readonly eventBus?: ExecutionEventBus;
   private readonly stateDir: string;
   private readonly agentExecutor?: AgentExecutorPort;
   private readonly active = new Map<string, { controller: AbortController; promise: Promise<void> }>();
@@ -300,6 +304,7 @@ export class DesignCouncilRunner {
   private readonly roundTimeoutMs: number;
 
   constructor(options: DesignCouncilRunnerOptions) {
+    this.eventBus = options.eventBus;
     this.stateDir = options.stateDir;
     this.agentExecutor = options.agentExecutor;
     this.randomIntFn = options.randomInt ?? randomInt;
@@ -341,6 +346,7 @@ export class DesignCouncilRunner {
       }),
     );
 
+    this.publishCouncil(record);
     this.launch(record);
     return record;
   }
@@ -348,6 +354,7 @@ export class DesignCouncilRunner {
   followupCouncil(councilId: string, input: { steeringPrompt: string; expectedRound?: number; mode?: CouncilMode; chairTarget?: string }): CouncilRecord {
     if (this.closed || !this.agentExecutor) throw new Error("Council runner unavailable.");
     const record = withCodingWorkflowStore(this.stateDir, (store) => store.beginCouncilFollowup(councilId, input));
+    this.publishCouncil(record);
     this.launch(record);
     return record;
   }
@@ -359,7 +366,7 @@ export class DesignCouncilRunner {
         if (controller.signal.aborted) return;
         const message = error instanceof Error ? error.message : String(error);
         withCodingWorkflowStore(this.stateDir, (store) =>
-          store.updateCouncil(record.councilId, {
+          this.updateCouncil(store, record.councilId, {
             status: "failed",
             error: message.slice(0, 1200),
             summary: `Council failed: ${message.slice(0, 300)}`,
@@ -377,7 +384,7 @@ export class DesignCouncilRunner {
     const running = this.active.get(councilId);
     if (running) running.controller.abort();
     return withCodingWorkflowStore(this.stateDir, (store) =>
-      store.updateCouncil(councilId, {
+      this.updateCouncil(store, councilId, {
         status: "cancelled",
         summary: "Cancelled by operator.",
         finishedAt: new Date().toISOString(),
@@ -387,12 +394,27 @@ export class DesignCouncilRunner {
 
   markDispatched(councilId: string, runId: string, contractOverride?: ExecutionContract): CouncilRecord {
     return withCodingWorkflowStore(this.stateDir, (store) =>
-      store.updateCouncil(councilId, {
+      this.updateCouncil(store, councilId, {
         status: "dispatched",
         dispatchedRunId: runId,
         ...(contractOverride ? { contract: contractOverride } : {}),
       }),
     );
+  }
+
+  private updateCouncil(store: CodingWorkflowStore, councilId: string, patch: Parameters<CodingWorkflowStore["updateCouncil"]>[1]): CouncilRecord {
+    const previous = patch.status ? store.getCouncilById(councilId)?.status : undefined;
+    const record = store.updateCouncil(councilId, patch);
+    if (patch.status && previous !== record.status) this.publishCouncil(record, previous);
+    return record;
+  }
+
+  private publishCouncil(record: CouncilRecord, previousStatus?: CouncilRecord["status"]): void {
+    this.eventBus?.publish({
+      type: "council.lifecycle", correlationId: record.councilId, node: record.nodeAlias,
+      councilId: record.councilId, status: record.status, previousStatus,
+      round: record.currentRound, runId: record.dispatchedRunId,
+    });
   }
 
   async waitForIdle(): Promise<void> {
@@ -415,7 +437,7 @@ export class DesignCouncilRunner {
     const update = (patch: Parameters<import("./coding-workflows.js").CodingWorkflowStore["updateCouncil"]>[1]) =>
       withCodingWorkflowStore(this.stateDir, (store) => {
         const current = store.getCouncilById(record.councilId);
-        if (!signal.aborted && !this.closed && current?.status === "running" && current.currentRound === record.currentRound) store.updateCouncil(record.councilId, patch);
+        if (!signal.aborted && !this.closed && current?.status === "running" && current.currentRound === record.currentRound) this.updateCouncil(store, record.councilId, patch);
       });
     // Bound even executors that fail to honor cancellation; late results cannot mutate this round.
     const run = async (target: string, prompt: string) => {

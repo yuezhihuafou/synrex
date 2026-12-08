@@ -1,12 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Resources } from "./types.js";
+export type { PeerReading, PeerReadings, PeerExec } from "./types.js";
+import type { Resources, PeerReadings, PeerExec } from "./types.js";
 
 const exec = promisify(execFile);
-export interface PeerReading { sampledAt: string | null; resources: Resources | null; error: string | null; source: "ssh" }
-export type PeerReadings = Record<string, PeerReading>;
-export type PeerExec = (command: string, args: string[], options: { timeout: number; maxBuffer: number }) => Promise<{ stdout: string }>;
-
 // A bounded, read-only probe over the machine's existing authenticated SSH
 // connection. No peer daemon, inbound socket, credentials or Synrex RPC changes.
 const PROBE = `import json,os,time,subprocess

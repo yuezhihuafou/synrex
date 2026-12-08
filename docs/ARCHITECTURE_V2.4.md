@@ -1,6 +1,6 @@
 # Synrex V2.4 Architecture & Context Specification
 
-> **Status:** Active production architecture (verified live on `swy1`, `pc`, and `gateway`, 2026-12-08).  
+> **Status:** V2.4 architecture reference; policy-port and plane changes describe this source candidate, not a new production deployment. Fleet details below retain their 2026-12-08 verification context.
 > **Scope:** Authoritative architectural reference for humans and AI agents (Codex, Antigravity/Gemini, Claude, ChatGPT) working on Synrex.
 
 ---
@@ -18,45 +18,77 @@ It unifies two tightly coupled capabilities in a single lightweight Node.js + SQ
 
 ---
 
-## 2. Layered System Architecture
+## 2. Architecture Planes
+
+Architecture uses five names; **L0–L3 refer only to Governance Tiers**, never
+architecture layers. Execution phases (Phase 0–3) describe workflow sequence.
+
+| Architecture Plane | Responsibility |
+| --- | --- |
+| Host Plane | External AI hosts (ChatGPT, Claude, Gemini, Codex) own reasoning, steering and human interaction. |
+| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Chat-First Web Console (`/console`), including optional BYO-API interaction. |
+| Orchestration Plane | Read-only Design Council, execution contracts and replaceable execution policy implementations; Research Harness remains a separate project. |
+| Core Runtime Plane | Durable workflow/task state, execution lifecycle, canonical roots, governance, continuity, evidence and resource leases. |
+| Execution Fabric | Owner-controlled peers, local CLI/ACP executors, shell, systemd durable processes and mounted external tools/devices. |
+
+`WorkflowRuntime` requires an injected `WorkflowPolicyPort`. Its core no longer
+statically imports `guarded-coding.ts`, including type imports. The composition
+root supplies `defaultGuardedCodingPolicy` for `direct`, `guarded-coding`,
+`research-iteration` and `custom`; the default run policy remains `guarded-coding`.
+Policy defaults, scope evaluation, critic decisions/prompts/verdicts and delivery
+cards cross that port. This is a bounded dependency inversion: isolation checks,
+reset-and-retry, diff-growth fuse, leases and approval transitions remain owned
+by Runtime. A replacement policy does not replace those execution mechanisms.
+The Web Console belongs to Interface Plane, not Core Runtime Plane.
 
 ```mermaid
 flowchart TB
-    subgraph Entry["Entry Plane (Replaceable Steering Wheels)"]
-        Web["Chat-First Web Workspace (/console)<br/>Mobile & Desktop · Zero API Key"]
-        MCP["External MCP Clients (/mcp)<br/>ChatGPT · Claude · Codex · Gemini (Coarse Dispatch)"]
-        BYO["Optional BYO-API Tab (/console)<br/>OpenAI / Anthropic / Gemini / Ollama"]
-    end
-
-    subgraph Phase0["Phase 0 · Read-Only Design Council (src/design-council.ts)"]
-        Browse["Safe Workspace Browser (src/roots.ts)<br/>realpathSync · No Symlink Escape · Git/ROS2 Auto-Discovery · Brainstorm Mode"]
-        R1["Round 1: Blind Parallel Read-Only CLIs<br/>Live Incremental SQLite Upsert (.immediate())"]
-        Anon["Fisher-Yates Shuffle (crypto.randomInt)<br/>Proposal A/B/C + blindText() Identity Scrubbing"]
-        R2["Optional Peer Critique (debate) + Anonymous Chair Synthesis<br/>Unanimous vs Disagreements + Follow-up Rounds"]
-    end
-
-    subgraph Runtime["Phase 1–3 · Persistent WorkflowRuntime (src/workflow-runtime.ts)"]
-        WT["Isolated Git Worktree Gate<br/>Fail-Closed on Git Repos · Never Mutates Main Checkout"]
-        Work["Single Worker Execution (default: codex)<br/>Scope Guardrails · Reset-and-Retry · Diff Growth Fuse (>30%)"]
-        Crit["Deterministic Verify + Heterogeneous Critic (Worker ≠ Critic)"]
-        Gate["DeliveryCard + L2 Owner Approval (input_required -> completed)"]
-    end
-
-    subgraph Infra["Multi-Node Mesh & Local Executors"]
-        Mesh["MultiNodeRouter + ControlPlaneStore (SQLite)<br/>Sticky Workspaces · Persistent Resource Leases"]
-        AgentD["LocalAgentClient / devspace-agentd<br/>Subscription CLIs: codex · antigravity (agy 300s) · claude"]
-        Durable["systemd --user Durable Tasks + External mcp_mount"]
-    end
-
-    Web & MCP --> Browse
-    Web & MCP --> R1
-    R1 --> Anon --> R2
-    R2 -->|"1-Tap Freeze & Execute"| WT
-    Web & MCP & BYO --> Mesh
-    WT --> Work --> Crit --> Gate
-    R1 & Work & Crit --> AgentD
-    Mesh --> Durable
+    Host["Host Plane: external AI hosts"]
+    Interface["Interface Plane: MCP / HTTP / Web Console (/console)"]
+    Orchestration["Orchestration Plane: Design Council / default policy"]
+    Core["Core Runtime Plane: WorkflowRuntime / policy port / durable state"]
+    Fabric["Execution Fabric: peers / CLIs / shell / systemd / mounted tools"]
+    Host --> Interface
+    Interface --> Orchestration
+    Interface --> Core
+    Orchestration -->|implements policy port| Core
+    Core --> Fabric
 ```
+
+The diagram shows responsibilities and composition. Phase A removed the
+configuration cycle; `.devspace-architecture.json` now enforces `acyclic: true`,
+including type imports, alongside explicit forbidden dependency directions.
+
+### Phase A–C source capabilities (not a deployment receipt)
+
+- `ExecutionEventBus` publishes bounded metadata after durable writes. Observation
+  cannot replace workflow state or block execution; prompts and raw output are excluded.
+- Optional Linux `bwrap` command sandbox profiles fail closed when requested but
+  unavailable. Ordinary shell execution still uses the owner's OS permissions.
+- Scoped single-agent cancellation interrupts a Codex turn or terminates the
+  corresponding CLI process tree without killing unrelated agents. Unknown
+  termination keeps leases and outcomes conservative.
+- One-shot `LocalSubagentExecutor` tasks request Codex `ephemeral: true` by
+  default (`oneShot: false` opts out). A definite unknown-ephemeral rejection
+  retries without that parameter. Confirmed terminal results trigger best-effort
+  `thread/archive` followed by `thread/unsubscribe`; unsupported archive never
+  reverses business success. Resumable agent APIs retain their default behavior.
+- `src/delivery/worktree-delivery.ts` validates canonical registered worktrees
+  and their common Git directory. Preview binds target SHA, candidate digest and
+  verification fingerprint. Export uses a disposable index/object directory to
+  preserve tracked, untracked, binary, deletion and mode changes in a durable
+  SHA-256 Patch artifact. Explicit L2 merge bindings permit only a clean committed
+  fast-forward candidate into a clean target; ignored target files that obstruct
+  candidate writes block merge. Atomic JSON receipts prevent uncertain merge replay. No push or
+  deployment is included. Single-worktree cleanup refuses active/unknown owners,
+  leases, durable tasks, processes, dirt and unintegrated commits.
+- Owner-authenticated `/console/api/workflows/runs/:id/delivery/{preview,export-patch,merge,cleanup}`
+  routes apply same-origin checks. The Cockpit is split under
+  `src/ui/workflow-cockpit/`; API polling has one scheduler, cancellation and no
+  overlapping cycles. Delivery mutations remain explicit owner actions.
+
+Delivery modules cannot depend on server/router/UI; UI cannot depend on delivery
+implementation or runtime. These boundaries and acyclicity remain architecture gates.
 
 ---
 
@@ -65,13 +97,43 @@ flowchart TB
 | Subsystem | Authoritative Source Files | Key Invariants |
 | :--- | :--- | :--- |
 | **Canonical Roots & Safe Directory Browse** | `src/roots.ts`, `src/roots.test.ts` | `assertCanonicalAllowedPath` enforces lexical + `realpathSync` containment. `browseAllowedWorkspaces` skips all symlinks, opens `package.xml` with `O_NOFOLLOW \| O_NONBLOCK`, never executes `git`, never creates directories, and enforces entry/depth/time caps. |
-| **Persistent State Store** | `src/coding-workflows.ts` | Independent `coding-workflows.sqlite` (WAL, mode `0600`) separate from OAuth DB so rollbacks never break auth. Additive idempotent `ALTER TABLE` migrations preserve V2.2/V2.3 rows. `upsertCouncilProposal` and `beginCouncilFollowup` run in `.immediate()` SQLite transactions. `scopeMode="brainstorm"` stores `workspaceRoot=""` (never `path.resolve("")` → `cwd`). |
+| **Persistent State Store** | `src/coding-workflows.ts` | Independent `coding-workflows.sqlite` (WAL, mode `0600`) in a separate migration domain from the OAuth DB; rollback compatibility still requires verification. Additive idempotent `ALTER TABLE` migrations preserve V2.2/V2.3 rows. `upsertCouncilProposal` and `beginCouncilFollowup` run in `.immediate()` SQLite transactions. `scopeMode="brainstorm"` stores `workspaceRoot=""` (never `path.resolve("")` → `cwd`). |
 | **Blind Design Council Engine** | `src/design-council.ts`, `src/design-council.test.ts` | Strict `read_only` enforcement + before/after `git status` check. `anonymizeProposals` Fisher-Yates shuffles with `crypto.randomInt`; `blindText` strips vendor names from prose while preserving backtick paths/commands. Language lock (`zh`/`en`) + concise `planSteps[]` (3–5 bullets). Solo-chat (`1` participant) and single-survivor partial failures skip Round 2 automatically; failed Chair falls back to a healthy survivor. |
-| **Governed Workflow Runtime** | `src/workflow-runtime.ts`, `src/guarded-coding.ts`, `src/workflow-runtime.test.ts` | Triple-verified `isManagedIsolatedWorktree` guard (`worktreeRoot` configured + strictly inside `worktreeRoot` + `.git` regular pointer file). Automatic `git reset --hard HEAD && git clean -fd` runs **only** inside verified isolated worktrees; non-isolated checkouts fail closed to `input_required`. Monotonic diff-growth fuse (>30% growth across rework rounds) trips `input_required`. |
+| **Governed Workflow Runtime** | `src/workflow-runtime.ts`, `src/workflow-policy-port.ts`, `src/guarded-coding.ts`, `src/workflow-runtime.test.ts` | Triple-verified `isManagedIsolatedWorktree` guard (`worktreeRoot` configured + strictly inside `worktreeRoot` + `.git` regular pointer file). Automatic `git reset --hard HEAD && git clean -fd` runs **only** inside verified isolated worktrees; non-isolated checkouts fail closed to `input_required`. Monotonic diff-growth fuse (>30% growth across rework rounds) trips `input_required`. |
 | **Local CLI Drivers** | `src/workflow-agent-executor.ts`, `src/local-agent-antigravity.ts`, `src/local-agent-codex.ts` | Subscription-first execution via `devspace-agentd`. `antigravity` (`agy`) defaults to `Gemini 4 Carbon (Medium)` with `--print-timeout 300s` (`timeoutMs: 315_000`). |
 | **HTTP Console API** | `src/console-router.ts`, `src/console-router.test.ts` | Single-owner HMAC cookie auth + `sameOrigin` CSRF on all mutations. Endpoints: `GET /console/api/workflows/browse`, `GET/POST /councils`, `GET /councils/:id`, `POST /councils/:id/followup` (`202` / `409`), `POST /councils/:id/cancel`, `POST /councils/:id/dispatch` (`201` / `400` brainstorm guard / `409` duplicate / `500` fail-closed if Git worktree creation fails), plus `/runs*` and `/leases`. |
 | **MCP Tool Surface** | `src/coding-workflow-tools.ts`, `src/server.ts` | **Zero new top-level MCP tools**: Design Council (`start`, `status`, `list`, `cancel`, `followup`) is routed under existing `workflow_run(action="council")`. |
 | **Chat-First Web Workspace** | `src/ui/workflow-cockpit.tsx`, `src/ui/console-app.tsx`, `src/ui/console-app.css` | **Zero new top-level tabs**: default tab (`对话工作台 / Workspace`) presents a unified mobile-first chat stream combining directory/brainstorm selection, solo or multi-AI blind discussion, incremental live replies, seamless bottom-input follow-ups, 1-click isolated execution, inline colorized diff preview, and L2 approval. Advanced guardrails/modes stay quietly collapsed behind optional toggles. |
+
+---
+
+### SQLite state ownership
+
+The six main-instance-related stores below may be created by their respective
+features or indexers; they are not necessarily all present in every installation.
+Paths are relative to the instance state directory unless stated otherwise.
+
+| Database | State responsibility / authority |
+| --- | --- |
+| `devspace.sqlite` | Main application/control-plane state, including OAuth identities and workspace/node/task metadata. |
+| `coding-workflows.sqlite` | Coding workflow checkpoints, evidence, councils, workflow runs and resource leases. |
+| `command-workbench.db` | Command workbench sessions, messages and recorded tool calls/results. |
+| `completion-mailbox.sqlite` | Completion notices and their delivery/acknowledgement state; not the execution result authority. |
+| `observability/history.sqlite` | Archived diagnostic events, spans and metrics; an observation index, not workflow truth. |
+| `observability/conversation-labels.sqlite` | Explicit conversation labels and request associations with recorded provenance. |
+| Optional separate monitor: `statistics.sqlite` | `scripts/console-monitor.ts` stores sampled monitor statistics under its monitor directory; independent from the six main-instance stores. |
+
+Single authority means **one authoritative owner per state category**, not one
+SQLite file and not a transaction spanning these databases. Observation indexes
+and delivery notices do not become competing execution-state authorities.
+Separate workflow/OAuth migration domains reduce coupling; migration isolation
+does not guarantee rollback to arbitrary older code or schemas. Compatibility
+must be verified for the specific release and preserved state.
+`deploy/backup-owner-state.py` explicitly performs online SQLite backups only
+for `devspace.sqlite` and, when present, `coding-workflows.sqlite`. It does not
+provide a coordinated online backup of all stores listed here; additional stores
+need their own retention/recovery arrangements. No backup behavior is changed
+by this architecture clarification.
 
 ---
 

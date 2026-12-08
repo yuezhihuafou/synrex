@@ -1,6 +1,9 @@
 import type { ConsoleSnapshot } from "../console-snapshot.js";
-import type { PeerReadings } from "./peers.js";
 import type { TunnelRecoverySummary } from "./tunnel-recovery.js";
+
+export interface PeerReading { sampledAt: string | null; resources: Resources | null; error: string | null; source: "ssh" }
+export type PeerReadings = Record<string, PeerReading>;
+export type PeerExec = (command: string, args: string[], options: { timeout: number; maxBuffer: number }) => Promise<{ stdout: string }>;
 
 export interface Execution {
   runId: string;

@@ -112,7 +112,7 @@ export async function inspectWorktreeLifecycle(stateDir: string, workspaceId: st
 }
 
 /** A detached durable command outlives its MCP tool invocation and workflow. */
-function hasActiveDurableTaskMarker(root: string): boolean {
+export function hasActiveDurableTaskMarker(root: string): boolean {
   const key = createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 32);
   const directory = path.join(runStoreRoot(), ".task-active", key);
   try {
