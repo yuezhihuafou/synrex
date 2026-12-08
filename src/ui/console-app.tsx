@@ -1104,7 +1104,7 @@ try{
   const stale=!data||Boolean(data.snapshotStale)||data.sourceHealth?.available===false||!Number.isFinite(ageMs)||ageMs>45000||Boolean(error);
   const directView = view === "runs" || view === "enrollment" || view === "workspaces";
   const primaryTabs: Array<{ id: View; label: string }> = [
-    { id: "runs", label: locale === "zh" ? "执行驾驶舱" : "Runs" },
+    { id: "runs", label: locale === "zh" ? "对话工作台" : "Workspace" },
     { id: "nodes", label: s.menus.nodes?.title ?? "Nodes" },
     { id: "tasks", label: s.menus.tasks?.title ?? "Tasks" },
     { id: "command", label: locale === "zh" ? "BYO-API" : "BYO-API" },

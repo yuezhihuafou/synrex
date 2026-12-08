@@ -468,7 +468,8 @@ export class DesignCouncilRunner {
     update({ proposals, labelMap, chairTarget: chair });
     let peerCritiques: CouncilPeerCritique[] = [];
     const degraded = succeeded.length === 1 && record.participants.length >= 2;
-    if (record.mode === "debate" && !degraded) {
+    const soloChat = succeeded.length === 1 && record.participants.length === 1;
+    if (record.mode === "debate" && !degraded && !soloChat) {
       update({ phase: "critique" });
       peerCritiques = await Promise.all(labeled.map(async (p): Promise<CouncilPeerCritique> => {
         const started = Date.now();
@@ -494,7 +495,7 @@ export class DesignCouncilRunner {
     }
     if (signal.aborted || this.closed) return;
     let contract = synthesizeFallbackContract(userPrompt, proposals, succeeded.map((p) => p.target));
-    if (record.mode !== "fast" && !degraded) {
+    if (record.mode !== "fast" && !degraded && !soloChat) {
       update({ phase: "round2" });
       try {
         const res = await run(chair, buildRound2ChairPrompt(userPrompt, labeled, record.participants, record.locale, record.scopeMode, peerCritiques));
