@@ -831,14 +831,18 @@ export function registerSynrexConsole(
         workspaceId = opened.id;
         resolvedRoot = opened.root;
         usedWorktree = wantWorktree && resolvedRoot !== path.resolve(requestedRoot);
-      } catch {
+      } catch (worktreeErr) {
         if (wantWorktree) {
+          if (existsSync(path.join(resolvedRoot, ".git"))) {
+            res.status(500).json({ error: `Failed to open isolated Git worktree: ${worktreeErr instanceof Error ? worktreeErr.message : String(worktreeErr)}` });
+            return;
+          }
           try {
             const fallback = await options.openWorkspace({ path: resolvedRoot, mode: "checkout" });
             workspaceId = fallback.id;
             resolvedRoot = fallback.root;
           } catch {
-            // Fall back to verified allowedRoot directly.
+            // Fall back to verified non-Git allowedRoot directly.
           }
         }
       }
@@ -1151,14 +1155,18 @@ export function registerSynrexConsole(
         workspaceId = opened.id;
         resolvedRoot = opened.root;
         usedWorktree = wantWorktree && resolvedRoot !== dispatchRoot;
-      } catch {
+      } catch (worktreeErr) {
         if (wantWorktree) {
+          if (existsSync(path.join(resolvedRoot, ".git"))) {
+            res.status(500).json({ error: `Failed to open isolated Git worktree: ${worktreeErr instanceof Error ? worktreeErr.message : String(worktreeErr)}` });
+            return;
+          }
           try {
             const fallback = await options.openWorkspace({ path: resolvedRoot, mode: "checkout" });
             workspaceId = fallback.id;
             resolvedRoot = fallback.root;
           } catch {
-            // Fall back to verified allowedRoot directly.
+            // Fall back to verified non-Git allowedRoot directly.
           }
         }
       }
