@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import type {
   CodingWorkflow,
   WorkflowRunBudget,
@@ -244,14 +246,33 @@ export function inspectWorkspaceDiff(
   const untrackedFiles = untrackedRaw
     ? untrackedRaw.split("\n").map((item) => item.trim()).filter(Boolean)
     : [];
-  for (const file of untrackedFiles) changedSet.add(file);
+  const untrackedPreviews: string[] = [];
+  for (const file of untrackedFiles) {
+    changedSet.add(file);
+    try {
+      const full = join(workspaceRoot, file);
+      const st = statSync(full);
+      if (!st.isFile() || st.size > 128 * 1024) continue;
+      const content = readFileSync(full, "utf8");
+      if (content.includes("\u0000")) continue;
+      const lines = content === "" ? [] : content.replace(/\n$/, "").split("\n");
+      addedLines += lines.length;
+      if (untrackedPreviews.length < 8) {
+        const snippet = lines.slice(0, 60).map((l) => `+${l}`).join("\n");
+        untrackedPreviews.push(`diff --git a/${file} b/${file}\nnew file\n--- /dev/null\n+++ b/${file}\n${snippet}`);
+      }
+    } catch {
+      // Ignore unreadable untracked files.
+    }
+  }
 
   const changedFiles = [...changedSet].sort();
   const touchedTests = changedFiles.filter(isTestFilePath);
   const outsideAllowlist = allowedPaths.length
     ? changedFiles.filter((file) => !matchesAllowedPaths(file, allowedPaths))
     : [];
-  const diffPreview = git("diff", "HEAD").slice(0, 24_000);
+  const trackedDiff = git("diff", "HEAD");
+  const diffPreview = [trackedDiff, ...untrackedPreviews].filter(Boolean).join("\n").slice(0, 24_000);
 
   return {
     changedFiles,

@@ -29,7 +29,7 @@ export class AntigravityLocalAgentDriver extends GenericCliAgentDriver {
     super("antigravity", {
       ...ANTIGRAVITY_CLI_SPEC,
       command: env.ANTIGRAVITY_COMMAND ?? "agy",
-      defaultModel: env.ANTIGRAVITY_MODEL ?? "gemini-3.8-flash-medium",
+      defaultModel: env.ANTIGRAVITY_MODEL ?? "Gemini 4 Carbon (Medium)",
     }, env, stateDir);
   }
 }
