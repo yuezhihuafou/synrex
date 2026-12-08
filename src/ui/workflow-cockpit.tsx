@@ -70,6 +70,7 @@ interface DeliveryCard {
     deletedLines: number;
     outsideAllowlist: string[];
     touchedTests: string[];
+    diffPreview?: string;
   };
   verification: {
     goalStatus: string;
@@ -286,6 +287,9 @@ export function WorkflowCockpit({
   const [isolatedWorktree, setIsolatedWorktree] = useState(true);
   const [readOnly, setReadOnly] = useState(false);
   const [requireApproval, setRequireApproval] = useState(false);
+  const [allowedPathsText, setAllowedPathsText] = useState("");
+  const [maxDiffFiles, setMaxDiffFiles] = useState("8");
+  const [maxDiffLines, setMaxDiffLines] = useState("300");
 
   const loadAll = useCallback(async () => {
     try {
@@ -397,6 +401,13 @@ export function WorkflowCockpit({
           isolatedWorktree: !readOnly && isolatedWorktree,
           writeMode: readOnly ? "read_only" : "workspace_write",
           requireApproval,
+          guardrails: {
+            ...(allowedPathsText.trim()
+              ? { allowedPaths: allowedPathsText.split(/[,\n]/).map((s) => s.trim()).filter(Boolean) }
+              : {}),
+            ...(Number(maxDiffFiles) > 0 ? { maxDiffFiles: Number(maxDiffFiles) } : {}),
+            ...(Number(maxDiffLines) > 0 ? { maxDiffLines: Number(maxDiffLines) } : {}),
+          },
         }),
       });
       setGoal("");
@@ -656,6 +667,26 @@ export function WorkflowCockpit({
                         <small>{detail.deliveryCard.nextAction}</small>
                       )}
                     </div>
+
+                    {detail.deliveryCard.diff.diffPreview && (
+                      <div className="ck-mini-full">
+                        <details className="cw-diff" open>
+                          <summary>{t.diffTitle} · {detail.deliveryCard.diff.changedFiles.length} files (+{detail.deliveryCard.diff.addedLines}/-{detail.deliveryCard.diff.deletedLines})</summary>
+                          <div className="cw-diff-body">
+                            {detail.deliveryCard.diff.diffPreview.split("\n").map((line, idx) => {
+                              const cls = line.startsWith("+") && !line.startsWith("+++")
+                                ? "cw-diff-add"
+                                : line.startsWith("-") && !line.startsWith("---")
+                                  ? "cw-diff-del"
+                                  : line.startsWith("@@")
+                                    ? "cw-diff-hunk"
+                                    : "";
+                              return <div key={idx} className={cls}>{line || " "}</div>;
+                            })}
+                          </div>
+                        </details>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -797,6 +828,26 @@ export function WorkflowCockpit({
                 <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
                 <span>{t.approvalGateLabel}</span>
               </label>
+
+              <details className="cw-field cw-field-full">
+                <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--ink-2)" }}>
+                  {locale === "zh" ? "高级防失控护栏（限制改动范围与行数）" : "Scope Guardrails (anti-spiral limits)"}
+                </summary>
+                <div className="cw-form-grid" style={{ marginTop: 10 }}>
+                  <label className="cw-field cw-field-full">
+                    <span>{locale === "zh" ? "允许修改路径白名单（逗号分隔，留空不限）" : "Allowed paths (comma-separated)"}</span>
+                    <input value={allowedPathsText} onChange={(e) => setAllowedPathsText(e.target.value)} placeholder="src/multinode, src/ui" />
+                  </label>
+                  <label className="cw-field">
+                    <span>{locale === "zh" ? "最多修改文件数" : "Max diff files"}</span>
+                    <input type="number" min={1} max={200} value={maxDiffFiles} onChange={(e) => setMaxDiffFiles(e.target.value)} />
+                  </label>
+                  <label className="cw-field">
+                    <span>{locale === "zh" ? "最多修改行数" : "Max diff lines"}</span>
+                    <input type="number" min={10} max={20000} value={maxDiffLines} onChange={(e) => setMaxDiffLines(e.target.value)} />
+                  </label>
+                </div>
+              </details>
             </div>
 
             <div className="cw-modal-foot">

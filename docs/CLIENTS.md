@@ -1,54 +1,42 @@
-# Connecting AI Clients to Synrex
+# Connecting AI Clients & Supervising Synrex
 
-Synrex is **client-agnostic**. Your machines, isolated Git worktrees, durable `systemd` tasks, local CLI agents, and external MCP mounts live on your own infrastructure—you can drive them from **Synrex's built-in Command Workbench** or **any MCP-capable client**.
+Synrex is a **client-agnostic Personal Agent Execution Runtime (V2.1)**. Your machines, isolated Git worktrees, durable `systemd` tasks, persistent `WorkflowRuntime`, local CLI workers, and external MCP mounts live on your own infrastructure.
 
 ---
 
-## 1. Built-in Command Workbench (Zero External Client Required)
+## Host Compatibility Matrix (Honest Expectations)
 
-Every Synrex server includes a standalone owner Web Console with a built-in **Command** tab:
+| Host / Entrypoint | Recommended Role | Notes |
+| :--- | :--- | :--- |
+| **Synrex Execution & Approval Cockpit (`/console`)** | **Primary mobile & desktop supervision** | Dispatch governed V2.1 `workflow_run` jobs using host subscription CLIs (zero API key), inspect DeliveryCards & colorized diffs, approve/reject L2 gates, and monitor leases. |
+| **ChatGPT (Custom MCP) / Claude Desktop / Claude Code / Codex CLI / Cursor** | **Tier-1 Interactive Planning & MCP Hosts** | Reliable multi-turn MCP tool execution for planning, inspection, and dispatching `workflow_run` or local subagents across hosts. |
+| **Open WebUI / LibreChat / Built-in BYO-API Tab** | **Optional BYO-API Fallback** | Runs full 20-tool routed MCP loops with your own OpenAI, Anthropic, Gemini, or local Ollama/vLLM endpoints. |
+| **Google Gemini (Connected Apps)** | **Tier-2 Constrained Host (Coarse Dispatch Only)** | Google currently enforces strict per-call confirmations on non-read-only external MCP tools and mobile OAuth verification limits. **Do not run fine-grained multi-step file/shell loops from Gemini Connected Apps**; instead use a single coarse `workflow_run(action="start")` call or supervise directly from Synrex Cockpit (which can drive local `antigravity` / `agy` CLI natively without cloud confirmation popups). |
+
+---
+
+## 1. Synrex Execution & Approval Cockpit (Zero External Client or API Key)
 
 1. Start Synrex (`synrex serve` or `docker compose -f docker-compose.demo.yml up --build`).
 2. Open `http://127.0.0.1:7676/console` (or your HTTPS Console URL) and sign in with your owner password.
-3. Open the **Command** tab, create one or more parallel sessions, and select a provider:
-   - **OpenAI / OpenAI-compatible** (OpenAI, DeepSeek, OpenRouter, vLLM, Ollama, LiteLLM)
-   - **Anthropic** (Claude Messages API)
-   - **Google Gemini** (Generative Language API)
-4. Supply your API key in the browser (kept in memory only, never persisted to disk) or configure `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `SYNREX_COMMAND_API_KEY` in the Synrex service environment.
-
-Tool calls execute directly through Synrex's in-process `MultiNodeRouter` and `ToolInvoker`—giving you full multi-host routing, isolated worktrees, durable tasks, `show_changes` diff cards, and local Codex/Claude delegation without relying on any third-party web chat platform.
+3. Click **`+ Dispatch Run`** to launch a governed V2.1 workflow:
+   - Runs inside an **isolated Git worktree** by default (never mutating your main branch).
+   - Uses your host's logged-in subscription CLI worker (`codex`, `claude`, `antigravity`) via `devspace-agentd` — no metered API key required.
+   - Enforces scope guardrails (`maxDiffFiles`, `maxDiffLines`, `allowedPaths`), runs verification commands, optionally triggers heterogeneous Critic review (`Worker ≠ Critic`), and pauses at L2 approval gates when requested.
+4. For optional BYO-API chat turns wired directly into Synrex's 20 routed MCP tools, switch to the secondary **BYO-API** tab.
 
 ---
 
-## 2. Open WebUI / LibreChat (Self-Hosted BYO-API Frontends)
+## 2. ChatGPT, Claude Desktop, Codex CLI, Cursor, Open WebUI / LibreChat
 
-If you already run **Open WebUI** or **LibreChat** with your own API keys or local Ollama/vLLM models:
-
-1. Ensure Synrex is reachable over HTTP loopback (local Docker network) or HTTPS.
-2. Add Synrex's `/mcp` endpoint as a Streamable HTTP MCP server in Open WebUI (Settings → External Tools → MCP) or LibreChat (`librechat.yaml` `mcpServers`).
-3. Authenticate using Synrex's OAuth 2.1 flow (unlock a temporary enrollment window in Console → **Enrollment** if enrollment is locked).
+- **Streamable HTTP MCP Endpoint:** `https://<your-synrex-domain>/mcp` (or `http://127.0.0.1:7676/mcp` locally)
+- **Auth:** Single-owner OAuth 2.1 (if new-client registration is locked, open a temporary window in Console → **More ▾ → Enrollment**, complete sign-in once, then lock again).
+- **Best practice to prevent model degradation:** Use the chat host for architecture, trade-offs, and final acceptance; delegate substantial multi-file coding loops via `workflow_run` or local subagents so rapid inner-loop tool calls stay local and zero-latency.
 
 ---
 
-## 3. Claude Desktop, Cursor, and Local MCP Clients
+## 3. Google Gemini (Connected Apps) — Practical Guidance
 
-For desktop MCP clients that support remote Streamable HTTP MCP servers with OAuth:
-- **Endpoint URL:** `https://<your-synrex-domain>/mcp` (or `http://127.0.0.1:7676/mcp` for local testing)
-- Complete the single-owner OAuth browser consent screen once; Synrex issues scoped bearer + refresh tokens stored in local SQLite.
-
----
-
-## 4. ChatGPT (Developer Mode / Custom MCP Connector)
-
-1. Expose Synrex over HTTPS (e.g., Cloudflare Tunnel or Tailscale Funnel).
-2. In ChatGPT Settings → Apps & Connectors → Developer Mode, create a custom MCP connector pointing to `https://<your-synrex-domain>/mcp`.
-3. Open the Console **Enrollment** tab briefly if new client registration is locked, complete OAuth login, then lock enrollment again.
-
----
-
-## 5. Google Gemini (Connected Apps)
-
-Synrex includes native Gemini Connected Apps OAuth linking and Gemini MCP schema flattening:
-1. Expose Synrex over HTTPS.
-2. Register `https://<your-synrex-domain>/mcp` in Gemini Connected Apps.
-3. Complete owner OAuth linking; Synrex automatically detects the Gemini client profile and adapts tool schemas and response payloads while preserving all coordinator `workspaceId` / `taskId` handles.
+Synrex automatically detects Gemini Connected Apps clients, cleans incompatible JSON Schema constructs (`cleanGeminiSchema`), and flattens structured handles into `content[0].text`. However, because Gemini's platform layer prompts frequently on external mutations and restricts mobile OAuth linking:
+- Prefer **single-shot coarse delegation** (`workflow_run(action="start")`) over step-by-step remote editing;
+- Inspect progress, diffs, and L2 approvals from the **Synrex Cockpit** on your phone.

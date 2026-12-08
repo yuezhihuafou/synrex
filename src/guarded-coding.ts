@@ -66,6 +66,7 @@ export interface DeliveryCard {
     deletedLines: number;
     outsideAllowlist: string[];
     touchedTests: string[];
+    diffPreview?: string;
   };
   verification: {
     goalStatus: GoalContinuity["status"] | "unknown";
@@ -521,6 +522,7 @@ export function buildDeliveryCard(input: {
       deletedLines: diff.deletedLines,
       outsideAllowlist: diff.outsideAllowlist.slice(0, 20),
       touchedTests: diff.touchedTests.slice(0, 20),
+      ...(diff.diffPreview ? { diffPreview: diff.diffPreview.slice(0, 12_000) } : {}),
     },
     verification: {
       goalStatus: input.goal?.status ?? "unknown",

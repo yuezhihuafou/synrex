@@ -840,6 +840,32 @@ export function registerSynrexConsole(
       }
     }
 
+    const rawGuardrails = body.guardrails && typeof body.guardrails === "object"
+      ? body.guardrails as Record<string, unknown>
+      : {};
+    const allowedPaths = Array.isArray(rawGuardrails.allowedPaths)
+      ? rawGuardrails.allowedPaths
+          .filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item: string) => item.trim().slice(0, 256))
+          .slice(0, 32)
+      : undefined;
+    const maxDiffFiles = typeof rawGuardrails.maxDiffFiles === "number" && Number.isFinite(rawGuardrails.maxDiffFiles)
+      ? Math.max(1, Math.min(200, Math.trunc(rawGuardrails.maxDiffFiles)))
+      : undefined;
+    const maxDiffLines = typeof rawGuardrails.maxDiffLines === "number" && Number.isFinite(rawGuardrails.maxDiffLines)
+      ? Math.max(10, Math.min(20_000, Math.trunc(rawGuardrails.maxDiffLines)))
+      : undefined;
+    const allowTestEdits = typeof rawGuardrails.allowTestEdits === "boolean"
+      ? rawGuardrails.allowTestEdits
+      : undefined;
+    const guardrails = {
+      ...(criticTarget && criticTarget !== workerTarget ? { criticTarget } : {}),
+      ...(allowedPaths?.length ? { allowedPaths } : {}),
+      ...(maxDiffFiles !== undefined ? { maxDiffFiles } : {}),
+      ...(maxDiffLines !== undefined ? { maxDiffLines } : {}),
+      ...(allowTestEdits !== undefined ? { allowTestEdits } : {}),
+    };
+
     try {
       const run = options.workflowRuntime.startRun({
         title,
@@ -850,7 +876,7 @@ export function registerSynrexConsole(
         acceptanceCriteria,
         policy,
         steps,
-        guardrails: criticTarget && criticTarget !== workerTarget ? { criticTarget } : undefined,
+        guardrails: Object.keys(guardrails).length > 0 ? guardrails : undefined,
       });
       res.status(201).json({ run, workspaceId, workspaceRoot: resolvedRoot, isolatedWorktree: usedWorktree });
     } catch (error) {
