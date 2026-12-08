@@ -14,6 +14,7 @@ import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { readConsoleSnapshot } from "./console-snapshot.js";
 import { CodingWorkflowStore } from "./coding-workflows.js";
 import { WorkflowRuntime } from "./workflow-runtime.js";
+import { DesignCouncilRunner } from "./design-council.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
 import { ToolInvoker } from "./tool-invoker.js";
 import * as z from "zod/v4";
@@ -394,4 +395,144 @@ test("V2.1 Workflow Cockpit endpoints enforce auth/CSRF/allowedRoots and start g
   const started = await startedResp.json() as { run: { runId: string; steps: Array<{ kind: string }> } };
   assert.match(started.run.runId, /^wfr_[a-f0-9]{24}$/);
   assert.deepEqual(started.run.steps.map((s) => s.kind), ["verify", "approval"]);
+});
+
+test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch frozen contract into governed run", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-council-"));
+  const allowedRoot = path.join(stateDir, "repo");
+  await mkdir(allowedRoot, { recursive: true });
+  const runtime = new WorkflowRuntime({
+    stateDir,
+    commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) },
+    agentExecutor: { run: async () => ({ status: "completed", responseText: "Implemented cleanly." }) },
+  });
+  const councilRunner = new DesignCouncilRunner({
+    stateDir,
+    agentExecutor: {
+      async run(req) {
+        assert.equal(req.writeMode, "read_only");
+        if (req.prompt.includes("Round 1 (BLIND")) {
+          return {
+            status: "completed",
+            responseText: JSON.stringify({
+              rootCause: `Cause from ${req.target}`,
+              minimalPlan: `Minimal plan from ${req.target}`,
+              allowedPaths: ["src/core.ts"],
+              risks: ["Minor edge case"],
+              verifyCommand: "echo ok",
+            }),
+          };
+        }
+        return {
+          status: "completed",
+          responseText: JSON.stringify({
+            title: "Tight core fix",
+            goal: "Update src/core.ts with minimal diff",
+            summary: "Both CLIs agreed on src/core.ts.",
+            allowedPaths: ["src/core.ts"],
+            maxDiffFiles: 2,
+            maxDiffLines: 60,
+            verifyCommand: "echo ok",
+            acceptanceCriteria: ["Tests pass"],
+            disagreements: [],
+            recommendedWorker: "codex",
+            recommendedCritic: "antigravity",
+          }),
+        };
+      },
+    },
+  });
+  const app = express();
+  const ownerToken = "council-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, {
+    stateDir,
+    publicBaseUrl: origin,
+    allowedRoots: [allowedRoot],
+    oauth: { ownerToken },
+    subagents: { enabled: true, instructions: "on-demand", providers: [] },
+  } as unknown as ServerConfig, {
+    workflowRuntime: runtime,
+    councilRunner,
+    nodeAlias: "swy1",
+    listWorkers: () => [
+      { id: "codex", enabled: true, available: true },
+      { id: "antigravity", enabled: true, available: true },
+    ],
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    await councilRunner.close();
+    await runtime.close();
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/councils`)).status, 401);
+  assert.equal((await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Design fix", workspaceRoot: allowedRoot, participants: ["codex", "antigravity"] }),
+  })).status, 403);
+  assert.equal((await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Escape root", workspaceRoot: "/etc", participants: ["codex"] }),
+  })).status, 400);
+
+  const createdResp = await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      prompt: "Fix core timeout cleanly",
+      workspaceRoot: allowedRoot,
+      participants: ["codex", "antigravity"],
+      mode: "full",
+    }),
+  });
+  assert.equal(createdResp.status, 201);
+  const created = await createdResp.json() as { council: { councilId: string } };
+  assert.match(created.council.councilId, /^cnc_[a-f0-9]{24}$/);
+
+  await councilRunner.waitForIdle();
+  const ready = await (await fetch(`${base}/councils/${created.council.councilId}`, { headers: { cookie } })).json() as {
+    council: { status: string; contract?: { allowedPaths: string[]; maxDiffLines: number } };
+  };
+  assert.equal(ready.council.status, "ready");
+  assert.deepEqual(ready.council.contract?.allowedPaths, ["src/core.ts"]);
+  assert.equal(ready.council.contract?.maxDiffLines, 60);
+
+  // Dispatch frozen contract into a governed run
+  const dispatchResp = await fetch(`${base}/councils/${created.council.councilId}/dispatch`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      allowedPaths: ["src/core.ts", "src/helper.ts"],
+      maxDiffLines: 90,
+      requireApproval: true,
+    }),
+  });
+  assert.equal(dispatchResp.status, 201);
+  const dispatched = await dispatchResp.json() as {
+    run: { runId: string; policy: string; guardrails?: { allowedPaths?: string[]; maxDiffLines?: number } };
+    council: { status: string; dispatchedRunId?: string };
+  };
+  assert.match(dispatched.run.runId, /^wfr_[a-f0-9]{24}$/);
+  assert.equal(dispatched.run.policy, "guarded-coding");
+  assert.deepEqual(dispatched.run.guardrails?.allowedPaths, ["src/core.ts", "src/helper.ts"]);
+  assert.equal(dispatched.run.guardrails?.maxDiffLines, 90);
+  assert.equal(dispatched.council.status, "dispatched");
+  assert.equal(dispatched.council.dispatchedRunId, dispatched.run.runId);
+
+  // Duplicate dispatch rejected with 409 Conflict
+  const dupResp = await fetch(`${base}/councils/${created.council.councilId}/dispatch`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(dupResp.status, 409);
 });

@@ -1,4 +1,6 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { ArchitectureModelManager } from "./architecture-model.js";
 import {
@@ -112,6 +114,7 @@ export interface WorkflowRunStatusView {
 
 export interface WorkflowRuntimeOptions {
   stateDir: string;
+  worktreeRoot?: string;
   agentExecutor?: AgentExecutorPort;
   commandExecutor?: CommandExecutorPort;
   durableTasks?: Pick<DurableTaskManager, "available" | "start" | "get" | "cancel">;
@@ -124,8 +127,23 @@ export interface WorkflowRuntimeOptions {
 const DEFAULT_LEASE_TTL_MS = 10 * 60_000;
 const DEFAULT_RESOURCE_RETRY_MS = 3_000;
 
+export function isManagedIsolatedWorktree(workspaceRoot: string, worktreeRoot?: string): boolean {
+  if (!worktreeRoot?.trim()) return false;
+  const resolvedWorkspace = resolve(workspaceRoot);
+  const resolvedRoot = resolve(worktreeRoot);
+  const rel = relative(resolvedRoot, resolvedWorkspace);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+  try {
+    // A Git worktree ALWAYS has a regular `.git` pointer file, never a `.git` directory.
+    return lstatSync(join(resolvedWorkspace, ".git")).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export class WorkflowRuntime {
   private readonly stateDir: string;
+  private readonly worktreeRoot?: string;
   private readonly agentExecutor?: AgentExecutorPort;
   private readonly commandExecutor: CommandExecutorPort;
   private readonly notifier: RuntimeEventNotifier;
@@ -138,6 +156,7 @@ export class WorkflowRuntime {
 
   constructor(options: WorkflowRuntimeOptions) {
     this.stateDir = options.stateDir;
+    this.worktreeRoot = options.worktreeRoot;
     this.agentExecutor = options.agentExecutor;
     this.commandExecutor = options.commandExecutor ?? createDefaultCommandExecutor(options.durableTasks);
     this.notifier = options.notifier ?? new RuntimeEventNotifier();
@@ -409,6 +428,7 @@ export class WorkflowRuntime {
     let lastCriticVerdict: CriticVerdict | undefined;
     let lastCriticTarget: string | undefined;
     let reworkFeedback: string | undefined;
+    let lastReworkDiffLines: number | undefined;
 
     while (!signal.aborted && !this.closed) {
       const state = withCodingWorkflowStore(this.stateDir, (store) => {
@@ -720,7 +740,13 @@ export class WorkflowRuntime {
               `Scope guardrail violation: ${scope.violations.join("; ")}`,
               lastCriticVerdict,
               lastCriticTarget,
+              {
+                resetReason: "scope_violation",
+                currentDiffLines: scope.diff.totalLines,
+                previousDiffLines: lastReworkDiffLines,
+              },
             );
+            lastReworkDiffLines = handled.resetPerformed ? 0 : scope.diff.totalLines;
             if (handled.escalated) {
               await this.emitNotification(handled.record, "input_required", handled.record.pendingApproval?.reason);
               return;
@@ -787,13 +813,22 @@ export class WorkflowRuntime {
 
           if (reviewResult.verdict.decision === "BLOCK") {
             const detail = `Critic (${reviewResult.criticTarget}) blocked: ${reviewResult.verdict.blockingFindings.map((f) => `[${f.category}] ${f.file ?? ""}: ${f.message}`).join("; ")}`;
+            const hasScopeOrAntiCheat = reviewResult.verdict.blockingFindings.some(
+              (f) => f.category === "scope_violation" || f.category === "anti_cheat",
+            );
             const handled = this.handleReworkOrEscalate(
               run,
               workflow,
               detail,
               lastCriticVerdict,
               lastCriticTarget,
+              {
+                resetReason: hasScopeOrAntiCheat ? "anti_cheat" : undefined,
+                currentDiffLines: scope.diff.totalLines,
+                previousDiffLines: lastReworkDiffLines,
+              },
             );
+            lastReworkDiffLines = handled.resetPerformed ? 0 : scope.diff.totalLines;
             if (handled.escalated) {
               await this.emitNotification(handled.record, "input_required", handled.record.pendingApproval?.reason);
               return;
@@ -899,42 +934,97 @@ export class WorkflowRuntime {
     failureDetail: string,
     criticVerdict?: CriticVerdict,
     criticTarget?: string,
-  ): { escalated: true; record: WorkflowRunRecord } | { escalated: false; feedback: string } {
+    antiSpiral?: {
+      resetReason?: "scope_violation" | "anti_cheat";
+      currentDiffLines?: number;
+      previousDiffLines?: number;
+    },
+  ): { escalated: true; record: WorkflowRunRecord; resetPerformed?: boolean }
+    | { escalated: false; feedback: string; resetPerformed?: boolean } {
     const sig = errorSignature(failureDetail);
     const repeatedSameError = run.lastErrorSignature === sig;
     const nextFailures = run.consecutiveFailures + 1;
     const prevAgentIndex = findRewindAgentStepIndex(run.steps, run.currentStepIndex);
 
+    const diffBallooned = antiSpiral?.previousDiffLines !== undefined
+      && antiSpiral.previousDiffLines > 0
+      && antiSpiral.currentDiffLines !== undefined
+      && antiSpiral.currentDiffLines > Math.ceil(antiSpiral.previousDiffLines * 1.3);
+
     const fuseTripped = repeatedSameError
+      || diffBallooned
       || nextFailures >= run.budget.maxConsecutiveFailures
       || run.reworkRounds >= run.budget.maxReworkRounds
       || prevAgentIndex === -1;
 
     if (fuseTripped) {
-      const reason = repeatedSameError
-        ? `Monotonic convergence fuse tripped (repeated error signature ${sig}): ${failureDetail.slice(0, 400)}`
-        : run.reworkRounds >= run.budget.maxReworkRounds
-          ? `Rework budget exhausted (${run.reworkRounds}/${run.budget.maxReworkRounds}): ${failureDetail.slice(0, 400)}`
-          : prevAgentIndex === -1
-            ? `Step failed with no preceding agent step to rework: ${failureDetail.slice(0, 400)}`
-            : `Consecutive failure fuse tripped (${nextFailures}/${run.budget.maxConsecutiveFailures}): ${failureDetail.slice(0, 400)}`;
+      const reason = diffBallooned
+        ? `Monotonic diff-growth fuse tripped (diff ballooned from ${antiSpiral?.previousDiffLines} to ${antiSpiral?.currentDiffLines} lines): ${failureDetail.slice(0, 360)}`
+        : repeatedSameError
+          ? `Monotonic convergence fuse tripped (repeated error signature ${sig}): ${failureDetail.slice(0, 400)}`
+          : run.reworkRounds >= run.budget.maxReworkRounds
+            ? `Rework budget exhausted (${run.reworkRounds}/${run.budget.maxReworkRounds}): ${failureDetail.slice(0, 400)}`
+            : prevAgentIndex === -1
+              ? `Step failed with no preceding agent step to rework: ${failureDetail.slice(0, 400)}`
+              : `Consecutive failure fuse tripped (${nextFailures}/${run.budget.maxConsecutiveFailures}): ${failureDetail.slice(0, 400)}`;
       const record = this.pauseForInput(run, workflow, reason, "L1", criticVerdict, criticTarget, sig, nextFailures);
       return { escalated: true, record };
+    }
+
+    let resetPerformed = false;
+    let feedback = failureDetail;
+    const extraOutcomes: WorkflowStepOutcome[] = [];
+
+    if (antiSpiral?.resetReason && run.policy === "guarded-coding") {
+      if (!isManagedIsolatedWorktree(run.workspaceRoot, this.worktreeRoot)) {
+        const reason = `Scope/anti-cheat violation on non-isolated checkout (refusing destructive reset): ${failureDetail.slice(0, 400)}`;
+        const record = this.pauseForInput(run, workflow, reason, "L2", criticVerdict, criticTarget, sig, nextFailures);
+        return { escalated: true, record };
+      }
+      try {
+        execFileSync("git", ["-C", run.workspaceRoot, "reset", "--hard", "HEAD"], {
+          encoding: "utf8",
+          timeout: 5_000,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        execFileSync("git", ["-C", run.workspaceRoot, "clean", "-fd"], {
+          encoding: "utf8",
+          timeout: 5_000,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        resetPerformed = true;
+        const now = new Date().toISOString();
+        extraOutcomes.push({
+          stepId: `reset_round_${run.reworkRounds + 1}`,
+          kind: "command",
+          status: "completed",
+          attempts: 1,
+          summary: `Reset isolated worktree to clean HEAD before rework round ${run.reworkRounds + 1} (${antiSpiral.resetReason}).`,
+          startedAt: now,
+          finishedAt: now,
+        });
+        feedback = `${failureDetail}\n[Reset-and-Retry] The isolated worktree was reset to clean HEAD so you do NOT patch on top of a broken/oversized diff. Produce a clean, minimal change strictly within allowedPaths and diff limits.`;
+      } catch (resetErr) {
+        const msg = resetErr instanceof Error ? resetErr.message : String(resetErr);
+        const record = this.pauseForInput(run, workflow, `Isolated worktree reset failed: ${msg}`, "L2", criticVerdict, criticTarget, sig, nextFailures);
+        return { escalated: true, record };
+      }
     }
 
     withCodingWorkflowStore(this.stateDir, (store) =>
       store.updateRun(run.runId, {
         currentStepIndex: prevAgentIndex,
+        ...(extraOutcomes.length > 0 ? { stepOutcomes: [...run.stepOutcomes, ...extraOutcomes] } : {}),
         reworkRounds: run.reworkRounds + 1,
         consecutiveFailures: nextFailures,
         lastErrorSignature: sig,
         activeTaskId: null,
         activeAgentId: null,
         error: failureDetail.slice(0, 1_000),
-        summary: `Reworking from step ${run.steps[prevAgentIndex]!.id} (round ${run.reworkRounds + 1}/${run.budget.maxReworkRounds}).`,
+        summary: `Reworking from step ${run.steps[prevAgentIndex]!.id} (round ${run.reworkRounds + 1}/${run.budget.maxReworkRounds}${resetPerformed ? ", clean reset" : ""}).`,
       }),
     );
-    return { escalated: false, feedback: failureDetail };
+    return { escalated: false, feedback, resetPerformed };
   }
 
   private pauseForInput(

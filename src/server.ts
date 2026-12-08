@@ -78,6 +78,7 @@ import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
 import { RuntimeEventNotifier } from "./event-notifier.js";
 import { WorkflowRuntime } from "./workflow-runtime.js";
+import { DesignCouncilRunner } from "./design-council.js";
 import { LocalSubagentExecutor } from "./workflow-agent-executor.js";
 import { workspaceRecoveryHint } from "./workspace-recovery.js";
 import { createOptionalProjectMemoryPort } from "./memhub-memory-adapter.js";
@@ -426,6 +427,7 @@ function registerMcpSurface(
   mcpMountManager?: McpMountManager,
   workflowRuntime?: WorkflowRuntime,
   nodeAlias?: string,
+  councilRunner?: DesignCouncilRunner,
 ): void {
   const learning = new LearningStore(config.stateDir);
   const registrationTarget = withTrackedToolHandlers(
@@ -979,6 +981,7 @@ function registerMcpSurface(
     durableTasks,
     processSessions,
     workflowRuntime,
+    councilRunner,
     nodeAlias,
     memory: createOptionalProjectMemoryPort(),
     uiEnabled: config.uiEnabled,
@@ -1363,13 +1366,19 @@ export function createServer(
     durableTasksAvailable: durableTasks.available,
   }));
   const eventNotifier = new RuntimeEventNotifier(config.notifications ?? {});
+  const workflowAgentExecutor = new LocalSubagentExecutor(config);
   const workflowRuntime = new WorkflowRuntime({
     stateDir: config.stateDir,
+    worktreeRoot: config.worktreeRoot,
     durableTasks,
-    agentExecutor: new LocalSubagentExecutor(config),
+    agentExecutor: workflowAgentExecutor,
     notifier: eventNotifier,
   });
   workflowRuntime.reconcileOnStartup();
+  const councilRunner = new DesignCouncilRunner({
+    stateDir: config.stateDir,
+    agentExecutor: workflowAgentExecutor,
+  });
   const toolActivities = new ToolActivityTracker();
   const stopRuntimeSampler = startRuntimeSampler(diagnostics, () => toolActivities.activeCount);
   const linkHub = hostsDirectory(config.cluster.role)
@@ -1422,6 +1431,7 @@ export function createServer(
       mcpMountManager,
       workflowRuntime,
       localNode.alias ?? localNode.id,
+      councilRunner,
     );
   });
   const toolInvoker = new ToolInvoker();
@@ -1542,6 +1552,7 @@ export function createServer(
       systemInstructions: serverInstructions(config, modernToolSurface),
     },
     workflowRuntime,
+    councilRunner,
     nodeAlias: localNode.alias ?? undefined,
     openWorkspace: async (input) => {
       const opened = await workspaces.openWorkspace(input);
@@ -1689,6 +1700,7 @@ export function createServer(
             error: error instanceof Error ? error.message : String(error),
           });
         }
+        await councilRunner.close();
         await workflowRuntime.close();
         await toolActivities.waitForIdle();
         await nodeWorker?.close();

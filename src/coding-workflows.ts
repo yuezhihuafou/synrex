@@ -136,6 +136,55 @@ export interface ResourceLease {
   createdAt: string;
 }
 
+export type CouncilStatus = "running" | "ready" | "dispatched" | "failed" | "cancelled";
+export type CouncilMode = "full" | "fast";
+
+export interface CouncilProposal {
+  target: string;
+  status: "completed" | "failed";
+  rootCause: string;
+  minimalPlan: string;
+  allowedPaths: string[];
+  risks: string[];
+  verifyCommand?: string;
+  rawText: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface ExecutionContract {
+  title: string;
+  goal: string;
+  summary: string;
+  allowedPaths: string[];
+  maxDiffFiles: number;
+  maxDiffLines: number;
+  verifyCommand?: string;
+  acceptanceCriteria: string[];
+  disagreements: string[];
+  recommendedWorker?: string;
+  recommendedCritic?: string;
+}
+
+export interface CouncilRecord {
+  councilId: string;
+  workspaceRoot: string;
+  nodeAlias?: string;
+  prompt: string;
+  mode: CouncilMode;
+  participants: string[];
+  chairTarget?: string;
+  status: CouncilStatus;
+  proposals: CouncilProposal[];
+  contract?: ExecutionContract;
+  dispatchedRunId?: string;
+  summary?: string;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+}
+
 export interface CodingWorkflowCheckpoint {
   summary: string;
   phase: string;
@@ -519,6 +568,26 @@ export class CodingWorkflowStore {
         on coding_workflow_runs(workflow_id, updated_at desc);
       create index if not exists coding_workflow_runs_status_idx
         on coding_workflow_runs(status, updated_at desc);
+      create table if not exists coding_councils (
+        council_id text primary key,
+        workspace_root text not null,
+        node_alias text,
+        prompt text not null,
+        mode text not null default 'full',
+        participants_json text not null,
+        chair_target text,
+        status text not null check (status in ('running', 'ready', 'dispatched', 'failed', 'cancelled')),
+        proposals_json text not null default '[]',
+        contract_json text,
+        dispatched_run_id text,
+        summary text,
+        error text,
+        created_at text not null,
+        updated_at text not null,
+        finished_at text
+      );
+      create index if not exists coding_councils_updated_idx
+        on coding_councils(updated_at desc);
     `);
   }
 
@@ -1212,6 +1281,128 @@ export class CodingWorkflowStore {
       return this.getRequired(input.workflowId, workspaceRoot);
     }).immediate();
   }
+
+  createCouncil(input: {
+    workspaceRoot: string;
+    nodeAlias?: string;
+    prompt: string;
+    mode: CouncilMode;
+    participants: string[];
+    chairTarget?: string;
+  }): CouncilRecord {
+    const now = new Date().toISOString();
+    const councilId = `cnc_${randomBytes(12).toString("hex")}`;
+    const workspaceRoot = resolve(input.workspaceRoot);
+    this.db.prepare(`
+      insert into coding_councils (
+        council_id, workspace_root, node_alias, prompt, mode, participants_json,
+        chair_target, status, proposals_json, created_at, updated_at
+      ) values (?, ?, ?, ?, ?, ?, ?, 'running', '[]', ?, ?)
+    `).run(
+      councilId,
+      workspaceRoot,
+      input.nodeAlias ?? null,
+      input.prompt,
+      input.mode,
+      JSON.stringify(input.participants),
+      input.chairTarget ?? null,
+      now,
+      now,
+    );
+    return {
+      councilId,
+      workspaceRoot,
+      ...(input.nodeAlias ? { nodeAlias: input.nodeAlias } : {}),
+      prompt: input.prompt,
+      mode: input.mode,
+      participants: [...input.participants],
+      ...(input.chairTarget ? { chairTarget: input.chairTarget } : {}),
+      status: "running",
+      proposals: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  getCouncilById(councilId: string): CouncilRecord | undefined {
+    const row = this.db.prepare(`select * from coding_councils where council_id = ?`)
+      .get(councilId) as Record<string, string | null> | undefined;
+    return row ? fromCouncilRow(row) : undefined;
+  }
+
+  listCouncils(limit = 30): CouncilRecord[] {
+    const rows = this.db.prepare(`select * from coding_councils order by updated_at desc limit ?`)
+      .all(Math.max(1, Math.min(100, limit))) as Array<Record<string, string | null>>;
+    return rows.map(fromCouncilRow);
+  }
+
+  updateCouncil(councilId: string, patch: {
+    status?: CouncilStatus;
+    proposals?: CouncilProposal[];
+    contract?: ExecutionContract | null;
+    dispatchedRunId?: string | null;
+    summary?: string | null;
+    error?: string | null;
+    finishedAt?: string | null;
+  }): CouncilRecord {
+    const current = this.getCouncilById(councilId);
+    if (!current) throw new Error(`Unknown council: ${councilId}`);
+    const now = new Date().toISOString();
+    const next: CouncilRecord = {
+      ...current,
+      status: patch.status ?? current.status,
+      proposals: patch.proposals ?? current.proposals,
+      contract: patch.contract === null ? undefined : (patch.contract ?? current.contract),
+      dispatchedRunId: patch.dispatchedRunId === null ? undefined : (patch.dispatchedRunId ?? current.dispatchedRunId),
+      summary: patch.summary === null ? undefined : (patch.summary ?? current.summary),
+      error: patch.error === null ? undefined : (patch.error ?? current.error),
+      updatedAt: now,
+      finishedAt: patch.finishedAt === null ? undefined : (patch.finishedAt ?? current.finishedAt),
+    };
+    this.db.prepare(`
+      update coding_councils
+      set status = ?, proposals_json = ?, contract_json = ?, dispatched_run_id = ?,
+          summary = ?, error = ?, updated_at = ?, finished_at = ?
+      where council_id = ?
+    `).run(
+      next.status,
+      JSON.stringify(next.proposals),
+      next.contract ? JSON.stringify(next.contract) : null,
+      next.dispatchedRunId ?? null,
+      next.summary ?? null,
+      next.error ?? null,
+      next.updatedAt,
+      next.finishedAt ?? null,
+      councilId,
+    );
+    return next;
+  }
+}
+
+function fromCouncilRow(row: Record<string, string | null>): CouncilRecord {
+  const safeParse = <T,>(raw: string | null, fallback: T): T => {
+    if (!raw) return fallback;
+    try { return JSON.parse(raw) as T; } catch { return fallback; }
+  };
+  const contract = safeParse<ExecutionContract | undefined>(row.contract_json, undefined);
+  return {
+    councilId: String(row.council_id),
+    workspaceRoot: String(row.workspace_root),
+    ...(row.node_alias ? { nodeAlias: row.node_alias } : {}),
+    prompt: String(row.prompt),
+    mode: row.mode === "fast" ? "fast" : "full",
+    participants: safeParse<string[]>(row.participants_json, []),
+    ...(row.chair_target ? { chairTarget: row.chair_target } : {}),
+    status: (row.status as CouncilStatus) ?? "failed",
+    proposals: safeParse<CouncilProposal[]>(row.proposals_json, []),
+    ...(contract ? { contract } : {}),
+    ...(row.dispatched_run_id ? { dispatchedRunId: row.dispatched_run_id } : {}),
+    ...(row.summary ? { summary: row.summary } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    ...(row.finished_at ? { finishedAt: row.finished_at } : {}),
+  };
 }
 
 export function withCodingWorkflowStore<T>(stateDir: string, operation: (store: CodingWorkflowStore) => T): T {

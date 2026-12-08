@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -345,6 +345,80 @@ test("WorkflowRuntime queues concurrent GPU runs cleanly behind persistent resou
       "GPU runs must serialize cleanly without overlapping");
   } finally {
     await runtime.close();
+    cleanup();
+  }
+});
+
+test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope violation and refuses reset on main checkout", async () => {
+  const { dir, stateDir, cleanup } = makeTempGitRepo();
+  const worktreesRoot = join(stateDir, "worktrees");
+  const isoWorktree = join(worktreesRoot, "repo-iso");
+  mkdirSync(worktreesRoot, { recursive: true });
+  execFileSync("git", ["-C", dir, "worktree", "add", "--detach", isoWorktree, "HEAD"], { stdio: "ignore" });
+
+  // 1) Managed isolated worktree: round 1 violates allowedPaths -> automatic clean reset -> round 2 succeeds cleanly
+  let isoAttempt = 0;
+  const isoRuntime = new WorkflowRuntime({
+    stateDir,
+    worktreeRoot: worktreesRoot,
+    agentExecutor: {
+      async run(req) {
+        isoAttempt += 1;
+        if (isoAttempt === 1) {
+          writeFileSync(join(req.workspaceRoot, "forbidden.txt"), "bad drift\n");
+          return { status: "completed", responseText: "Touched forbidden file." };
+        }
+        // Assert previous forbidden file was wiped clean before retry!
+        assert.equal(existsSync(join(req.workspaceRoot, "forbidden.txt")), false, "Isolated worktree must be reset cleanly before rework");
+        assert.match(req.prompt, /Reset-and-Retry/);
+        writeFileSync(join(req.workspaceRoot, "app.ts"), "export const value = 2;\n");
+        return { status: "completed", responseText: "Clean minimal fix in app.ts." };
+      },
+    },
+    commandExecutor: { async run() { return { exitCode: 0, output: "ok" }; } },
+  });
+
+  // 2) Main checkout (non-worktree): refuses destructive reset and escalates fail-closed to input_required
+  const mainRuntime = new WorkflowRuntime({
+    stateDir,
+    worktreeRoot: worktreesRoot,
+    agentExecutor: {
+      async run(req) {
+        writeFileSync(join(req.workspaceRoot, "user-file.txt"), "keep me\n");
+        return { status: "completed", responseText: "Wrote outside allowedPaths." };
+      },
+    },
+  });
+
+  try {
+    const isoRun = isoRuntime.startRun({
+      workspaceRoot: isoWorktree,
+      goal: "Update app.ts only",
+      acceptanceCriteria: ["app.ts updated"],
+      policy: "guarded-coding",
+      guardrails: { allowedPaths: ["app.ts"], maxDiffFiles: 2, maxDiffLines: 20, riskAdaptiveReview: false },
+      steps: [{ id: "work", kind: "agent", target: "codex", writeMode: "workspace_write" }],
+    });
+    const isoDone = await isoRuntime.waitForSettled(isoRun.runId, 10_000);
+    assert.equal(isoDone.status, "completed");
+    assert.equal(isoAttempt, 2);
+    assert.ok(isoDone.stepOutcomes.some((o) => o.stepId.startsWith("reset_round_")));
+
+    const mainRun = mainRuntime.startRun({
+      workspaceRoot: dir,
+      goal: "Update app.ts only",
+      acceptanceCriteria: ["app.ts updated"],
+      policy: "guarded-coding",
+      guardrails: { allowedPaths: ["app.ts"], maxDiffFiles: 2, maxDiffLines: 20, riskAdaptiveReview: false },
+      steps: [{ id: "work", kind: "agent", target: "codex", writeMode: "workspace_write" }],
+    });
+    const mainDone = await mainRuntime.waitForSettled(mainRun.runId, 10_000);
+    assert.equal(mainDone.status, "input_required");
+    assert.match(mainDone.pendingApproval?.reason ?? "", /non-isolated checkout/i);
+    assert.equal(existsSync(join(dir, "user-file.txt")), true, "Must NEVER reset/delete files on a main checkout");
+  } finally {
+    await isoRuntime.close();
+    await mainRuntime.close();
     cleanup();
   }
 });

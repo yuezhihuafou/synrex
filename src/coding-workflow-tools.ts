@@ -6,6 +6,7 @@ import { withCodingWorkflowStore, type CodingWorkflowCheckpoint, type CodingWork
 import type { DurableTaskManager } from "./durable-tasks.js";
 import type { ProcessSessionManager } from "./process-sessions.js";
 import type { WorkflowRuntime } from "./workflow-runtime.js";
+import type { DesignCouncilRunner } from "./design-council.js";
 import { LearningStore } from "./learning-store.js";
 import { buildCodingWorkflowHandoff, type WorkflowAgentEvidence } from "./coding-workflow-handoff.js";
 import { LocalAgentStore } from "./local-agent-store.js";
@@ -110,6 +111,7 @@ export function registerCodingWorkflowTools(input: {
   durableTasks?: Pick<DurableTaskManager, "get" | "available">;
   processSessions?: Pick<ProcessSessionManager, "status">;
   workflowRuntime?: WorkflowRuntime;
+  councilRunner?: DesignCouncilRunner;
   nodeAlias?: string;
   memory?: ProjectMemoryPort;
   uiEnabled?: boolean;
@@ -409,25 +411,87 @@ export function registerCodingWorkflowTools(input: {
     capacity: z.number().int().min(1).max(64).optional(),
     ttlMs: z.number().int().min(5_000).max(4 * 60 * 60_000).optional(),
   });
+  const councilIdSchema = z.string().regex(/^cnc_[a-f0-9]{24}$/);
+  const councilSpecSchema = z.object({
+    op: z.enum(["start", "status", "list", "cancel"]).default("start"),
+    councilId: councilIdSchema.optional(),
+    prompt: z.string().trim().min(1).max(8000).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    participants: z.array(z.string().trim().min(1).max(64)).min(1).max(4).optional(),
+    mode: z.enum(["full", "fast"]).optional(),
+    chairTarget: z.string().trim().min(1).max(64).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
+  });
 
   // Compact schema keeps model context budget small while validating full
-  // start/lease payloads strictly inside the handler.
+  // start/lease/council payloads strictly inside the handler.
   server.registerTool("workflow_run", {
     title: "Async workflow runtime",
-    description: "Manage detached workflow runs and resource leases.",
+    description: "Manage detached workflow runs, read-only multi-CLI design councils, and resource leases.",
     inputSchema: {
       workspaceId: z.string(),
-      action: z.enum(["start", "status", "approve", "cancel", "list", "lease"]),
+      action: z.enum(["start", "status", "approve", "cancel", "list", "lease", "council"]),
       runId: runIdSchema.optional(),
       decision: z.enum(["approve", "reject"]).optional(),
       note: z.string().trim().max(1000).optional(),
       payload: z.record(z.string(), z.unknown()).optional()
-        .describe("Options for start/list/lease."),
+        .describe("Options for start/list/lease/council."),
     },
     annotations: { readOnlyHint: false, openWorldHint: false },
   }, async (args) => {
     const workspace = await workspaces.getWorkspace(args.workspaceId);
     const payload = args.payload ?? {};
+    if (args.action === "council") {
+      const councilRunner = input.councilRunner;
+      if (!councilRunner) {
+        throw new Error("DesignCouncilRunner is unavailable on this Synrex server instance.");
+      }
+      const parsed = councilSpecSchema.parse(payload);
+      if (parsed.op === "list") {
+        const councils = councilRunner.listCouncils(20);
+        const text = councils.length
+          ? councils.map((c) => `${c.councilId} [${c.status}] mode=${c.mode} participants=${c.participants.join(",")}: ${c.contract?.title ?? c.prompt.slice(0, 80)}`).join("\n")
+          : "No design councils recorded.";
+        return { content: [textBlock(text)], structuredContent: { action: "council", op: "list", councils } };
+      }
+      if (parsed.op === "status") {
+        if (!parsed.councilId) throw new Error("council op=status requires councilId.");
+        const council = councilRunner.getCouncil(parsed.councilId);
+        if (!council) throw new Error(`Unknown design council: ${parsed.councilId}`);
+        const lines = [
+          `Council ${council.councilId} | status=${council.status} | mode=${council.mode} | participants=${council.participants.join(", ")}`,
+          `Proposals: ${council.proposals.length}/${council.participants.length}`,
+          ...(council.contract ? [
+            `Contract: ${council.contract.title}`,
+            `Allowed paths: ${council.contract.allowedPaths.join(", ") || "(unrestricted)"} | maxDiff=${council.contract.maxDiffFiles}f/${council.contract.maxDiffLines}L`,
+            ...(council.contract.disagreements.length ? [`Disagreements: ${council.contract.disagreements.join(" | ")}`] : []),
+          ] : []),
+          ...(council.error ? [`Error: ${council.error}`] : []),
+        ];
+        return { content: [textBlock(lines.join("\n"))], structuredContent: { action: "council", op: "status", council } };
+      }
+      if (parsed.op === "cancel") {
+        if (!parsed.councilId) throw new Error("council op=cancel requires councilId.");
+        const council = councilRunner.cancelCouncil(parsed.councilId);
+        return {
+          content: [textBlock(`Cancelled design council ${council.councilId} (status=${council.status}).`)],
+          structuredContent: { action: "council", op: "cancel", council },
+        };
+      }
+      if (!parsed.prompt) throw new Error("council op=start requires prompt.");
+      const council = councilRunner.startCouncil({
+        workspaceRoot: workspace.root,
+        nodeAlias: input.nodeAlias,
+        prompt: parsed.prompt,
+        participants: parsed.participants ?? ["codex", "antigravity"],
+        mode: parsed.mode ?? "full",
+        chairTarget: parsed.chairTarget,
+      });
+      return {
+        content: [textBlock(`Started read-only Design Council ${council.councilId} (mode=${council.mode}, participants=${council.participants.join(", ")}). Inspect with workflow_run(action="council", payload={op:"status", councilId:"${council.councilId}"}).`)],
+        structuredContent: { action: "council", op: "start", council },
+      };
+    }
     if (args.action === "lease") {
       const parsed = leaseSpecSchema.parse(payload);
       const op = parsed.op;

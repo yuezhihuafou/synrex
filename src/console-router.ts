@@ -24,8 +24,9 @@ import {
   validateProviderBaseUrl,
   type CommandToolExecutor,
 } from "./command-workbench-llm.js";
-import { withCodingWorkflowStore, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
+import { withCodingWorkflowStore, type ExecutionContract, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
 import type { WorkflowRuntime } from "./workflow-runtime.js";
+import type { DesignCouncilRunner } from "./design-council.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
@@ -45,6 +46,7 @@ export interface WorkflowWorkerInfo {
 export interface SynrexConsoleOptions {
   commandRuntime?: CommandWorkbenchRuntime;
   workflowRuntime?: WorkflowRuntime;
+  councilRunner?: DesignCouncilRunner;
   openWorkspace?: (input: { path: string; mode: "worktree" | "checkout" }) => Promise<{ id: string; root: string }>;
   listWorkers?: () => WorkflowWorkerInfo[];
   nodeAlias?: string;
@@ -723,6 +725,7 @@ export function registerSynrexConsole(
     const nodes = options.commandRuntime?.listNodes?.() ?? [];
     res.json({
       available: Boolean(options.workflowRuntime),
+      councilAvailable: Boolean(options.councilRunner),
       nodeAlias: options.nodeAlias ?? config.node?.alias ?? null,
       allowedRoots: config.allowedRoots ?? [],
       subagentsEnabled: Boolean(config.subagents?.enabled),
@@ -925,6 +928,241 @@ export function registerSynrexConsole(
   app.get("/console/api/workflows/leases", auth, (_req, res) => {
     const leases = withCodingWorkflowStore(config.stateDir, (store) => store.listResourceLeases());
     res.json({ leases });
+  });
+
+  // Phase 0 Read-Only Multi-CLI Design Council endpoints
+  const councilIdPattern = /^cnc_[a-f0-9]{24}$/;
+  app.get("/console/api/workflows/councils", auth, (_req, res) => {
+    const councils = options.councilRunner
+      ? options.councilRunner.listCouncils(30)
+      : withCodingWorkflowStore(config.stateDir, (store) => store.listCouncils(30));
+    res.json({ councils });
+  });
+
+  app.post("/console/api/workflows/councils", auth, express.json({ limit: "32kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    if (!options.councilRunner) { res.status(503).json({ error: "DesignCouncilRunner unavailable" }); return; }
+    const body = req.body ?? {};
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 8000) : "";
+    if (!prompt) { res.status(400).json({ error: "Prompt is required." }); return; }
+    const requestedRoot = typeof body.workspaceRoot === "string" && body.workspaceRoot.trim()
+      ? body.workspaceRoot.trim()
+      : (config.allowedRoots?.[0] ?? "");
+    if (!requestedRoot || !isInsideAllowedRoots(requestedRoot)) {
+      res.status(400).json({ error: "Workspace root must be inside configured allowedRoots." });
+      return;
+    }
+    const rawParticipants: string[] = Array.isArray(body.participants)
+      ? body.participants.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim().slice(0, 64))
+      : [];
+    const participants: string[] = [...new Set(rawParticipants)].slice(0, 4);
+    if (participants.length === 0) {
+      res.status(400).json({ error: "Select at least one participant CLI." });
+      return;
+    }
+    const mode = body.mode === "fast" ? "fast" as const : "full" as const;
+    const chairTarget = typeof body.chairTarget === "string" && body.chairTarget.trim()
+      ? body.chairTarget.trim().slice(0, 64)
+      : undefined;
+    try {
+      const council = options.councilRunner.startCouncil({
+        workspaceRoot: path.resolve(requestedRoot),
+        nodeAlias: options.nodeAlias ?? config.node?.alias ?? undefined,
+        prompt,
+        participants,
+        mode,
+        chairTarget,
+      });
+      res.status(201).json({ council });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Failed to start design council" });
+    }
+  });
+
+  app.get("/console/api/workflows/councils/:id", auth, (req, res) => {
+    const id = String(req.params.id ?? "");
+    if (!councilIdPattern.test(id)) { res.status(400).json({ error: "Invalid council ID" }); return; }
+    const council = options.councilRunner
+      ? options.councilRunner.getCouncil(id)
+      : withCodingWorkflowStore(config.stateDir, (store) => store.getCouncilById(id));
+    if (!council) { res.status(404).json({ error: "Design council not found" }); return; }
+    res.json({ council });
+  });
+
+  app.post("/console/api/workflows/councils/:id/cancel", auth, express.json({ limit: "4kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!councilIdPattern.test(id)) { res.status(400).json({ error: "Invalid council ID" }); return; }
+    if (!options.councilRunner) { res.status(503).json({ error: "DesignCouncilRunner unavailable" }); return; }
+    try {
+      res.json({ council: options.councilRunner.cancelCouncil(id) });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Cancel failed" });
+    }
+  });
+
+  app.post("/console/api/workflows/councils/:id/dispatch", auth, express.json({ limit: "32kb" }), async (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id ?? "");
+    if (!councilIdPattern.test(id)) { res.status(400).json({ error: "Invalid council ID" }); return; }
+    if (!options.councilRunner || !options.workflowRuntime) {
+      res.status(503).json({ error: "Council or WorkflowRuntime unavailable" });
+      return;
+    }
+    const council = options.councilRunner.getCouncil(id);
+    if (!council) { res.status(404).json({ error: "Design council not found" }); return; }
+    if (council.status === "dispatched") {
+      res.status(409).json({ error: "Design council has already been dispatched.", dispatchedRunId: council.dispatchedRunId });
+      return;
+    }
+    if (council.status !== "ready" || !council.contract) {
+      res.status(400).json({ error: `Design council is not ready to dispatch (status=${council.status}).` });
+      return;
+    }
+    if (!isInsideAllowedRoots(council.workspaceRoot)) {
+      res.status(400).json({ error: "Council workspace root is outside configured allowedRoots." });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const base = council.contract;
+    const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : base.title;
+    const goal = typeof body.goal === "string" && body.goal.trim() ? body.goal.trim().slice(0, 4000) : base.goal;
+    const allowedPaths = Array.isArray(body.allowedPaths)
+      ? body.allowedPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim().slice(0, 256)).slice(0, 32)
+      : base.allowedPaths;
+    const maxDiffFiles = typeof body.maxDiffFiles === "number" && Number.isFinite(body.maxDiffFiles)
+      ? Math.max(1, Math.min(200, Math.trunc(body.maxDiffFiles)))
+      : base.maxDiffFiles;
+    const maxDiffLines = typeof body.maxDiffLines === "number" && Number.isFinite(body.maxDiffLines)
+      ? Math.max(10, Math.min(20_000, Math.trunc(body.maxDiffLines)))
+      : base.maxDiffLines;
+    const verifyCommand = typeof body.verifyCommand === "string"
+      ? body.verifyCommand.trim().slice(0, 2000)
+      : (base.verifyCommand ?? "");
+    const workerTarget = typeof body.workerTarget === "string" && body.workerTarget.trim()
+      ? body.workerTarget.trim().slice(0, 64)
+      : (base.recommendedWorker ?? council.participants[0] ?? "");
+    const criticTarget = typeof body.criticTarget === "string"
+      ? body.criticTarget.trim().slice(0, 64)
+      : (base.recommendedCritic ?? "");
+    const acceptanceCriteria = Array.isArray(body.acceptanceCriteria) && body.acceptanceCriteria.length > 0
+      ? body.acceptanceCriteria.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0).map((c: string) => c.trim().slice(0, 1000)).slice(0, 20)
+      : (base.acceptanceCriteria.length > 0 ? base.acceptanceCriteria : [goal]);
+    const allowTestEdits = typeof body.allowTestEdits === "boolean" ? body.allowTestEdits : undefined;
+    const requireApproval = body.requireApproval !== false;
+    const wantWorktree = body.isolatedWorktree !== false;
+
+    if (!workerTarget && !verifyCommand) {
+      res.status(400).json({ error: "Select a worker target or provide a verification command." });
+      return;
+    }
+
+    const steps: WorkflowStepSpec[] = [];
+    if (workerTarget) {
+      steps.push({
+        id: "work",
+        kind: "agent",
+        title: `Run ${workerTarget} worker (Contract ${id.slice(0, 10)})`,
+        target: workerTarget,
+        prompt: goal,
+        writeMode: "workspace_write",
+      });
+    }
+    if (verifyCommand) {
+      steps.push({
+        id: "verify",
+        kind: "verify",
+        title: "Verify checks",
+        command: verifyCommand,
+      });
+    }
+    if (workerTarget && criticTarget && criticTarget !== workerTarget) {
+      steps.push({
+        id: "review",
+        kind: "review",
+        title: `Heterogeneous review (${criticTarget})`,
+        workerTarget,
+        criticTarget,
+      });
+    }
+    if (requireApproval) {
+      steps.push({
+        id: "approval",
+        kind: "approval",
+        title: "Owner approval gate",
+        governanceTier: "L2",
+        approvalReason: `Approve frozen-contract delivery for: ${title}`,
+      });
+    }
+
+    let resolvedRoot = path.resolve(council.workspaceRoot);
+    let workspaceId: string | undefined;
+    let usedWorktree = false;
+    if (options.openWorkspace) {
+      try {
+        const opened = await options.openWorkspace({
+          path: resolvedRoot,
+          mode: wantWorktree ? "worktree" : "checkout",
+        });
+        workspaceId = opened.id;
+        resolvedRoot = opened.root;
+        usedWorktree = wantWorktree && resolvedRoot !== path.resolve(council.workspaceRoot);
+      } catch {
+        if (wantWorktree) {
+          try {
+            const fallback = await options.openWorkspace({ path: resolvedRoot, mode: "checkout" });
+            workspaceId = fallback.id;
+            resolvedRoot = fallback.root;
+          } catch {
+            // Fall back to verified allowedRoot directly.
+          }
+        }
+      }
+    }
+
+    const mergedContract: ExecutionContract = {
+      ...base,
+      title,
+      goal,
+      allowedPaths,
+      maxDiffFiles,
+      maxDiffLines,
+      ...(verifyCommand ? { verifyCommand } : { verifyCommand: undefined }),
+      acceptanceCriteria,
+      ...(workerTarget ? { recommendedWorker: workerTarget } : {}),
+      ...(criticTarget && criticTarget !== workerTarget ? { recommendedCritic: criticTarget } : { recommendedCritic: undefined }),
+    };
+
+    try {
+      const run = options.workflowRuntime.startRun({
+        title,
+        goal,
+        workspaceRoot: resolvedRoot,
+        workspaceId,
+        nodeAlias: options.nodeAlias ?? config.node?.alias ?? undefined,
+        acceptanceCriteria,
+        policy: "guarded-coding",
+        steps,
+        guardrails: {
+          ...(criticTarget && criticTarget !== workerTarget ? { criticTarget } : {}),
+          ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
+          maxDiffFiles,
+          maxDiffLines,
+          ...(allowTestEdits !== undefined ? { allowTestEdits } : {}),
+        },
+      });
+      const updatedCouncil = options.councilRunner.markDispatched(id, run.runId, mergedContract);
+      res.status(201).json({
+        run,
+        council: updatedCouncil,
+        workspaceId,
+        workspaceRoot: resolvedRoot,
+        isolatedWorktree: usedWorktree,
+      });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Failed to dispatch council run" });
+    }
   });
 
   return {
