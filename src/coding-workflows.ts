@@ -137,9 +137,22 @@ export interface ResourceLease {
 }
 
 export type CouncilStatus = "running" | "ready" | "dispatched" | "failed" | "cancelled";
-export type CouncilMode = "full" | "fast";
+export type CouncilMode = "full" | "fast" | "debate";
+export type CouncilScopeMode = "workspace" | "brainstorm";
+export type CouncilPhase = "round1" | "critique" | "round2" | "ready" | "dispatched" | "failed" | "cancelled";
+export interface CouncilPeerCritique {
+  reviewerLabel: string; reviewerTarget: string; targetLabel: string; strongest: string;
+  fatalFlaw: string; ranking: string[]; durationMs: number; error?: string;
+}
+export interface CouncilRoundSnapshot {
+  roundNo: number; steeringPrompt?: string; proposals: CouncilProposal[];
+  labelMap: Record<string, string>; peerCritiques: CouncilPeerCritique[];
+  contract?: ExecutionContract; finishedAt: string;
+}
 
 export interface CouncilProposal {
+  planSteps?: string[];
+  anonLabel?: string;
   target: string;
   status: "completed" | "failed";
   rootCause: string;
@@ -153,6 +166,7 @@ export interface CouncilProposal {
 }
 
 export interface ExecutionContract {
+  unanimous?: string[];
   title: string;
   goal: string;
   summary: string;
@@ -167,6 +181,14 @@ export interface ExecutionContract {
 }
 
 export interface CouncilRecord {
+  scopeMode: CouncilScopeMode;
+  phase: CouncilPhase;
+  currentRound: number;
+  locale: "zh" | "en";
+  steeringPrompt?: string;
+  labelMap: Record<string, string>;
+  peerCritiques: CouncilPeerCritique[];
+  rounds: CouncilRoundSnapshot[];
   councilId: string;
   workspaceRoot: string;
   nodeAlias?: string;
@@ -589,6 +611,15 @@ export class CodingWorkflowStore {
       create index if not exists coding_councils_updated_idx
         on coding_councils(updated_at desc);
     `);
+    const councilColumns = new Set((this.db.prepare("PRAGMA table_info(coding_councils)").all() as Array<{ name: string }>).map((c) => c.name));
+    for (const [name, definition] of Object.entries({
+      scope_mode: "text not null default 'workspace'", phase: "text not null default 'round1'",
+      current_round: "integer not null default 1", locale: "text not null default 'en'",
+      steering_prompt: "text", label_map_json: "text not null default '{}'",
+      peer_critiques_json: "text not null default '[]'", rounds_json: "text not null default '[]'",
+    })) {
+      if (!councilColumns.has(name)) this.db.exec(`ALTER TABLE coding_councils ADD COLUMN ${name} ${definition}`);
+    }
   }
 
   close(): void {
@@ -1283,6 +1314,8 @@ export class CodingWorkflowStore {
   }
 
   createCouncil(input: {
+    scopeMode?: CouncilScopeMode;
+    locale?: "zh" | "en";
     workspaceRoot: string;
     nodeAlias?: string;
     prompt: string;
@@ -1292,7 +1325,7 @@ export class CodingWorkflowStore {
   }): CouncilRecord {
     const now = new Date().toISOString();
     const councilId = `cnc_${randomBytes(12).toString("hex")}`;
-    const workspaceRoot = resolve(input.workspaceRoot);
+    const workspaceRoot = input.scopeMode === "brainstorm" ? "" : resolve(input.workspaceRoot);
     this.db.prepare(`
       insert into coding_councils (
         council_id, workspace_root, node_alias, prompt, mode, participants_json,
@@ -1309,19 +1342,32 @@ export class CodingWorkflowStore {
       now,
       now,
     );
-    return {
-      councilId,
-      workspaceRoot,
-      ...(input.nodeAlias ? { nodeAlias: input.nodeAlias } : {}),
-      prompt: input.prompt,
-      mode: input.mode,
-      participants: [...input.participants],
-      ...(input.chairTarget ? { chairTarget: input.chairTarget } : {}),
-      status: "running",
-      proposals: [],
-      createdAt: now,
-      updatedAt: now,
-    };
+    this.db.prepare("UPDATE coding_councils SET scope_mode = ?, locale = ? WHERE council_id = ?")
+      .run(input.scopeMode ?? "workspace", input.locale ?? (/[一-鿿]/.test(input.prompt) ? "zh" : "en"), councilId);
+    return this.getCouncilById(councilId)!;
+  }
+
+  upsertCouncilProposal(councilId: string, roundNo: number, proposal: CouncilProposal, summaryText?: string): CouncilRecord | undefined {
+    return this.db.transaction(() => {
+      const current = this.getCouncilById(councilId);
+      if (!current || current.currentRound !== roundNo || current.status !== "running") return undefined;
+      const proposals = current.proposals.filter((p) => p.target !== proposal.target);
+      proposals.push(proposal);
+      return this.updateCouncil(councilId, { proposals, ...(summaryText === undefined ? {} : { summary: summaryText }) });
+    }).immediate();
+  }
+
+  beginCouncilFollowup(councilId: string, input: { steeringPrompt: string; expectedRound?: number; mode?: CouncilMode; chairTarget?: string }): CouncilRecord {
+    return this.db.transaction(() => {
+      const current = this.getCouncilById(councilId);
+      if (!current) throw new Error(`Unknown council: ${councilId}`);
+      if (current.status !== "ready" || (input.expectedRound !== undefined && input.expectedRound !== current.currentRound)) throw new Error("CONFLICT: Council status or round changed.");
+      if (!input.steeringPrompt.trim()) throw new Error("Steering prompt is required.");
+      const snapshot: CouncilRoundSnapshot = { roundNo: current.currentRound, steeringPrompt: current.steeringPrompt, proposals: current.proposals, labelMap: current.labelMap, peerCritiques: current.peerCritiques, contract: current.contract, finishedAt: current.finishedAt ?? new Date().toISOString() };
+      return this.updateCouncil(councilId, { rounds: [...current.rounds, snapshot], currentRound: current.currentRound + 1,
+        steeringPrompt: input.steeringPrompt.trim(), mode: input.mode ?? current.mode, chairTarget: input.chairTarget ?? current.chairTarget,
+        proposals: [], labelMap: {}, peerCritiques: [], status: "running", phase: "round1", contract: null, error: null, finishedAt: null, summary: "Round started." });
+    }).immediate();
   }
 
   getCouncilById(councilId: string): CouncilRecord | undefined {
@@ -1337,6 +1383,14 @@ export class CodingWorkflowStore {
   }
 
   updateCouncil(councilId: string, patch: {
+    phase?: CouncilPhase;
+    currentRound?: number;
+    steeringPrompt?: string;
+    mode?: CouncilMode;
+    chairTarget?: string;
+    labelMap?: Record<string, string>;
+    peerCritiques?: CouncilPeerCritique[];
+    rounds?: CouncilRoundSnapshot[];
     status?: CouncilStatus;
     proposals?: CouncilProposal[];
     contract?: ExecutionContract | null;
@@ -1350,6 +1404,8 @@ export class CodingWorkflowStore {
     const now = new Date().toISOString();
     const next: CouncilRecord = {
       ...current,
+      ...patch,
+      phase: patch.phase ?? (patch.status && patch.status !== "running" ? patch.status : current.phase),
       status: patch.status ?? current.status,
       proposals: patch.proposals ?? current.proposals,
       contract: patch.contract === null ? undefined : (patch.contract ?? current.contract),
@@ -1362,7 +1418,9 @@ export class CodingWorkflowStore {
     this.db.prepare(`
       update coding_councils
       set status = ?, proposals_json = ?, contract_json = ?, dispatched_run_id = ?,
-          summary = ?, error = ?, updated_at = ?, finished_at = ?
+          summary = ?, error = ?, updated_at = ?, finished_at = ?,
+          phase = ?, current_round = ?, steering_prompt = ?, mode = ?, chair_target = ?,
+          label_map_json = ?, peer_critiques_json = ?, rounds_json = ?
       where council_id = ?
     `).run(
       next.status,
@@ -1373,6 +1431,8 @@ export class CodingWorkflowStore {
       next.error ?? null,
       next.updatedAt,
       next.finishedAt ?? null,
+      next.phase, next.currentRound, next.steeringPrompt ?? null, next.mode, next.chairTarget ?? null,
+      JSON.stringify(next.labelMap), JSON.stringify(next.peerCritiques), JSON.stringify(next.rounds),
       councilId,
     );
     return next;
@@ -1387,10 +1447,18 @@ function fromCouncilRow(row: Record<string, string | null>): CouncilRecord {
   const contract = safeParse<ExecutionContract | undefined>(row.contract_json, undefined);
   return {
     councilId: String(row.council_id),
+    scopeMode: row.scope_mode === "brainstorm" ? "brainstorm" : "workspace",
+    phase: row.status !== "running" ? row.status as CouncilPhase : (row.phase as CouncilPhase ?? "round1"),
+    currentRound: Number(row.current_round ?? 1),
+    locale: row.locale === "zh" ? "zh" : "en",
+    ...(row.steering_prompt ? { steeringPrompt: row.steering_prompt } : {}),
+    labelMap: safeParse<Record<string, string>>(row.label_map_json, {}),
+    peerCritiques: safeParse<CouncilPeerCritique[]>(row.peer_critiques_json, []),
+    rounds: safeParse<CouncilRoundSnapshot[]>(row.rounds_json, []),
     workspaceRoot: String(row.workspace_root),
     ...(row.node_alias ? { nodeAlias: row.node_alias } : {}),
     prompt: String(row.prompt),
-    mode: row.mode === "fast" ? "fast" : "full",
+    mode: row.mode === "fast" || row.mode === "debate" ? row.mode : "full",
     participants: safeParse<string[]>(row.participants_json, []),
     ...(row.chair_target ? { chairTarget: row.chair_target } : {}),
     status: (row.status as CouncilStatus) ?? "failed",

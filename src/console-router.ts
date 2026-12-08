@@ -27,6 +27,7 @@ import {
 import { withCodingWorkflowStore, type ExecutionContract, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
 import type { WorkflowRuntime } from "./workflow-runtime.js";
 import type { DesignCouncilRunner } from "./design-council.js";
+import { AccessDeniedError, assertCanonicalAllowedPath, browseAllowedWorkspaces } from "./roots.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
@@ -931,6 +932,17 @@ export function registerSynrexConsole(
   });
 
   // Phase 0 Read-Only Multi-CLI Design Council endpoints
+  app.get("/console/api/workflows/browse", auth, (req, res) => {
+    const { root, depth, q } = req.query;
+    if ([root, depth, q].some((v) => v !== undefined && typeof v !== "string") ||
+        (root !== undefined && !(root as string).trim()) ||
+        (depth !== undefined && (!/^\d+$/.test(depth as string) || !Number.isSafeInteger(Number(depth))))) {
+      res.status(400).json({ error: "Invalid browse parameters." }); return;
+    }
+    try {
+      res.json(browseAllowedWorkspaces({ allowedRoots: config.allowedRoots ?? [], root: root as string | undefined, depth: depth === undefined ? undefined : Number(depth), query: q as string | undefined }));
+    } catch (error) { res.status(error instanceof AccessDeniedError ? 403 : 400).json({ error: error instanceof Error ? error.message : "Browse failed" }); }
+  });
   const councilIdPattern = /^cnc_[a-f0-9]{24}$/;
   app.get("/console/api/workflows/councils", auth, (_req, res) => {
     const councils = options.councilRunner
@@ -948,7 +960,13 @@ export function registerSynrexConsole(
     const requestedRoot = typeof body.workspaceRoot === "string" && body.workspaceRoot.trim()
       ? body.workspaceRoot.trim()
       : (config.allowedRoots?.[0] ?? "");
-    if (!requestedRoot || !isInsideAllowedRoots(requestedRoot)) {
+    if (body.scopeMode !== undefined && !["workspace", "brainstorm"].includes(body.scopeMode) ||
+        body.locale !== undefined && !["zh", "en"].includes(body.locale) ||
+        body.mode !== undefined && !["full", "fast", "debate"].includes(body.mode)) {
+      res.status(400).json({ error: "Invalid council options." }); return;
+    }
+    const scopeMode = body.scopeMode === "brainstorm" ? "brainstorm" : "workspace";
+    if (scopeMode === "workspace" && !requestedRoot) {
       res.status(400).json({ error: "Workspace root must be inside configured allowedRoots." });
       return;
     }
@@ -960,13 +978,15 @@ export function registerSynrexConsole(
       res.status(400).json({ error: "Select at least one participant CLI." });
       return;
     }
-    const mode = body.mode === "fast" ? "fast" as const : "full" as const;
+    const mode = body.mode === "fast" ? "fast" as const : body.mode === "debate" ? "debate" as const : "full" as const;
     const chairTarget = typeof body.chairTarget === "string" && body.chairTarget.trim()
       ? body.chairTarget.trim().slice(0, 64)
       : undefined;
     try {
       const council = options.councilRunner.startCouncil({
-        workspaceRoot: path.resolve(requestedRoot),
+        workspaceRoot: scopeMode === "brainstorm" ? "" : assertCanonicalAllowedPath(requestedRoot, config.allowedRoots ?? []),
+        scopeMode,
+        locale: body.locale,
         nodeAlias: options.nodeAlias ?? config.node?.alias ?? undefined,
         prompt,
         participants,
@@ -1001,6 +1021,27 @@ export function registerSynrexConsole(
     }
   });
 
+  app.post("/console/api/workflows/councils/:id/followup", auth, express.json({ limit: "32kb" }), (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    const id = String(req.params.id);
+    if (!councilIdPattern.test(id)) { res.status(400).json({ error: "Invalid council ID" }); return; }
+    if (!options.councilRunner) { res.status(503).json({ error: "DesignCouncilRunner unavailable" }); return; }
+    if (!options.councilRunner.getCouncil(id)) { res.status(404).json({ error: "Design council not found" }); return; }
+    const body = req.body ?? {};
+    if (typeof body.steeringPrompt !== "string" || !body.steeringPrompt.trim() || body.steeringPrompt.length > 8000 ||
+        body.expectedRound !== undefined && (!Number.isSafeInteger(body.expectedRound) || body.expectedRound < 1) ||
+        body.mode !== undefined && !["full", "fast", "debate"].includes(body.mode) ||
+        body.chairTarget !== undefined && (typeof body.chairTarget !== "string" || !body.chairTarget.trim() || body.chairTarget.length > 64)) {
+      res.status(400).json({ error: "Invalid followup options." }); return;
+    }
+    try {
+      res.status(202).json({ council: options.councilRunner.followupCouncil(id, { steeringPrompt: body.steeringPrompt, expectedRound: body.expectedRound, mode: body.mode, chairTarget: body.chairTarget }) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Followup failed";
+      res.status(message.includes("CONFLICT:") ? 409 : 400).json({ error: message });
+    }
+  });
+
   app.post("/console/api/workflows/councils/:id/dispatch", auth, express.json({ limit: "32kb" }), async (req, res) => {
     if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
     const id = String(req.params.id ?? "");
@@ -1019,12 +1060,14 @@ export function registerSynrexConsole(
       res.status(400).json({ error: `Design council is not ready to dispatch (status=${council.status}).` });
       return;
     }
-    if (!isInsideAllowedRoots(council.workspaceRoot)) {
-      res.status(400).json({ error: "Council workspace root is outside configured allowedRoots." });
-      return;
-    }
-
     const body = req.body ?? {};
+    const brainstorm = council.scopeMode === "brainstorm" || !council.workspaceRoot;
+    if (brainstorm && (typeof body.workspaceRoot !== "string" || !body.workspaceRoot.trim())) {
+      res.status(400).json({ error: "Brainstorm councils require selecting an allowed workspaceRoot before dispatch." }); return;
+    }
+    let dispatchRoot: string;
+    try { dispatchRoot = assertCanonicalAllowedPath(brainstorm ? body.workspaceRoot : council.workspaceRoot, config.allowedRoots ?? []); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Invalid workspace root" }); return; }
     const base = council.contract;
     const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : base.title;
     const goal = typeof body.goal === "string" && body.goal.trim() ? body.goal.trim().slice(0, 4000) : base.goal;
@@ -1096,7 +1139,7 @@ export function registerSynrexConsole(
       });
     }
 
-    let resolvedRoot = path.resolve(council.workspaceRoot);
+    let resolvedRoot = dispatchRoot;
     let workspaceId: string | undefined;
     let usedWorktree = false;
     if (options.openWorkspace) {
@@ -1107,7 +1150,7 @@ export function registerSynrexConsole(
         });
         workspaceId = opened.id;
         resolvedRoot = opened.root;
-        usedWorktree = wantWorktree && resolvedRoot !== path.resolve(council.workspaceRoot);
+        usedWorktree = wantWorktree && resolvedRoot !== dispatchRoot;
       } catch {
         if (wantWorktree) {
           try {

@@ -4,7 +4,7 @@ import { createConsoleSession, verifyConsoleSession } from "./console-router.js"
 import { registerSynrexConsole } from "./console-router.js";
 import express from "express";
 import type { Server } from "node:http";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DiagnosticTrace } from "./diagnostic-trace.js";
@@ -18,6 +18,63 @@ import { DesignCouncilRunner } from "./design-council.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
 import { ToolInvoker } from "./tool-invoker.js";
 import * as z from "zod/v4";
+
+test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "console-wave1-"));
+  const root = path.join(stateDir, "repo");
+  await mkdir(path.join(root, "git", "ros"), { recursive: true });
+  await writeFile(path.join(root, "git", ".git"), "gitdir: /never/inspect");
+  await writeFile(path.join(root, "git", "ros", "package.xml"), "<package/>");
+  await symlink(stateDir, path.join(root, "escape"), "dir");
+  let blocked = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const councilRunner = new DesignCouncilRunner({ stateDir, agentExecutor: { async run() {
+    if (blocked) await gate;
+    return { status: "completed", responseText: '{"rootCause":"cause","minimalPlan":"plan","allowedPaths":["src/core.ts"]}' };
+  } } });
+  const runtime = new WorkflowRuntime({ stateDir, commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
+  const app = express(), origin = "https://console.example.test", ownerToken = "wave1-secret";
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, allowedRoots: [root], oauth: { ownerToken }, subagents: { enabled: true, instructions: "on-demand", providers: [] } } as unknown as ServerConfig,
+    { councilRunner, workflowRuntime: runtime, listWorkers: () => [{ id: "codex", enabled: true, available: true }, { id: "claude", enabled: true, available: true }] });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => { release(); await councilRunner.close(); await runtime.close(); handle.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await rm(stateDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const headers = { cookie: `rev_console=${createConsoleSession(ownerToken)}`, origin, "content-type": "application/json" };
+  const post = (route: string, body: unknown) => fetch(`${base}${route}`, { method: "POST", headers, body: JSON.stringify(body) });
+  assert.equal((await fetch(`${base}/browse`)).status, 401);
+  const browse = await fetch(`${base}/browse`, { headers });
+  assert.equal(browse.status, 200);
+  const listing = await browse.json() as { entries: Array<{ name: string; isGitRepo: boolean; isRos2Pkg: boolean }> };
+  assert.ok(listing.entries.some((e) => e.name === "git" && e.isGitRepo));
+  assert.ok(listing.entries.some((e) => e.name === "ros" && e.isRos2Pkg));
+  for (const outside of [`${root}/../`, path.join(root, "escape")]) assert.equal((await fetch(`${base}/browse?root=${encodeURIComponent(outside)}`, { headers })).status, 403);
+  for (const query of ["root=a&root=b", "depth=nope", "q=a&q=b"]) assert.equal((await fetch(`${base}/browse?${query}`, { headers })).status, 400);
+  const creation = await post("/councils", { scopeMode: "brainstorm", locale: "en", mode: "fast", prompt: "Explore options", participants: ["codex", "claude"] });
+  assert.equal(creation.status, 201);
+  const { council } = await creation.json() as { council: { councilId: string; workspaceRoot: string; scopeMode: string } };
+  assert.equal(council.workspaceRoot, "");
+  assert.equal(council.scopeMode, "brainstorm");
+  await councilRunner.waitForIdle();
+  const id = council.councilId;
+  const missing = await post(`/councils/${id}/dispatch`, {});
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json() as { error: string }).error, "Brainstorm councils require selecting an allowed workspaceRoot before dispatch.");
+  assert.equal((await post(`/councils/${id}/dispatch`, { workspaceRoot: path.join(root, "escape") })).status, 400);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Refine", expectedRound: 99 })).status, 409);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "" })).status, 400);
+  assert.equal((await fetch(`${base}/councils/${id}/followup`, { method: "POST", headers: { ...headers, origin: "https://evil.test" }, body: '{"steeringPrompt":"Refine"}' })).status, 403);
+  assert.equal((await post(`/councils/cnc_${"0".repeat(24)}/followup`, { steeringPrompt: "Refine" })).status, 404);
+  blocked = true;
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Refine", expectedRound: 1, mode: "debate" })).status, 202);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Again" })).status, 409);
+  release();
+  await councilRunner.waitForIdle();
+  const dispatched = await post(`/councils/${id}/dispatch`, { workspaceRoot: root, requireApproval: true });
+  assert.equal(dispatched.status, 201);
+  const dispatchedBody = await dispatched.json() as { run: { workspaceRoot: string } };
+  assert.equal(dispatchedBody.run.workspaceRoot, root);
+});
 
 test("OAuth enrollment Console actions are owner-only, same-origin and bounded", async t => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-enrollment-"));

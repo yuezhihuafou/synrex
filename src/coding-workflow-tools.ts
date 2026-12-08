@@ -413,12 +413,16 @@ export function registerCodingWorkflowTools(input: {
   });
   const councilIdSchema = z.string().regex(/^cnc_[a-f0-9]{24}$/);
   const councilSpecSchema = z.object({
-    op: z.enum(["start", "status", "list", "cancel"]).default("start"),
+    op: z.enum(["start", "status", "list", "cancel", "followup"]).default("start"),
+    steeringPrompt: z.string().trim().min(1).max(8000).optional(),
+    expectedRound: z.number().int().positive().optional(),
+    scopeMode: z.enum(["workspace", "brainstorm"]).optional(),
+    locale: z.enum(["zh", "en"]).optional(),
     councilId: councilIdSchema.optional(),
     prompt: z.string().trim().min(1).max(8000).optional(),
     title: z.string().trim().min(1).max(120).optional(),
     participants: z.array(z.string().trim().min(1).max(64)).min(1).max(4).optional(),
-    mode: z.enum(["full", "fast"]).optional(),
+    mode: z.enum(["full", "fast", "debate"]).optional(),
     chairTarget: z.string().trim().min(1).max(64).optional(),
     reason: z.string().trim().min(1).max(500).optional(),
   });
@@ -478,9 +482,16 @@ export function registerCodingWorkflowTools(input: {
           structuredContent: { action: "council", op: "cancel", council },
         };
       }
+      if (parsed.op === "followup") {
+        if (!parsed.councilId || !parsed.steeringPrompt) throw new Error("council op=followup requires councilId and steeringPrompt.");
+        const council = councilRunner.followupCouncil(parsed.councilId, { steeringPrompt: parsed.steeringPrompt, expectedRound: parsed.expectedRound, mode: parsed.mode, chairTarget: parsed.chairTarget });
+        return { content: [textBlock(`Started council round ${council.currentRound}.`)], structuredContent: { action: "council", op: "followup", council } };
+      }
       if (!parsed.prompt) throw new Error("council op=start requires prompt.");
       const council = councilRunner.startCouncil({
-        workspaceRoot: workspace.root,
+        workspaceRoot: parsed.scopeMode === "brainstorm" ? "" : workspace.root,
+        scopeMode: parsed.scopeMode,
+        locale: parsed.locale,
         nodeAlias: input.nodeAlias,
         prompt: parsed.prompt,
         participants: parsed.participants ?? ["codex", "antigravity"],

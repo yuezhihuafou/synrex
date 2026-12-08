@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { ConsoleLocale } from "./console-i18n.js";
+import type { CouncilRecord, CouncilMode, CouncilStatus } from "../coding-workflows.js";
+import type { WorkspaceBrowseResult } from "../roots.js";
 
 type WorkflowPolicy = "guarded-coding" | "direct" | "research-iteration" | "custom";
 type WorkflowStatus = "working" | "waiting" | "input_required" | "completed" | "failed" | "cancelled";
@@ -116,54 +118,6 @@ interface WorkflowConfig {
   nodes: Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
 }
 
-type CouncilStatus = "running" | "ready" | "dispatched" | "failed" | "cancelled";
-type CouncilMode = "full" | "fast";
-
-interface CouncilProposal {
-  target: string;
-  status: "completed" | "failed";
-  rootCause: string;
-  minimalPlan: string;
-  allowedPaths: string[];
-  risks: string[];
-  verifyCommand?: string;
-  error?: string;
-  durationMs: number;
-}
-
-interface ExecutionContract {
-  title: string;
-  goal: string;
-  summary: string;
-  allowedPaths: string[];
-  maxDiffFiles: number;
-  maxDiffLines: number;
-  verifyCommand?: string;
-  acceptanceCriteria: string[];
-  disagreements: string[];
-  recommendedWorker?: string;
-  recommendedCritic?: string;
-}
-
-interface CouncilRecord {
-  councilId: string;
-  workspaceRoot: string;
-  nodeAlias?: string;
-  prompt: string;
-  mode: CouncilMode;
-  participants: string[];
-  chairTarget?: string;
-  status: CouncilStatus;
-  proposals: CouncilProposal[];
-  contract?: ExecutionContract;
-  dispatchedRunId?: string;
-  summary?: string;
-  error?: string;
-  createdAt: string;
-  updatedAt: string;
-  finishedAt?: string;
-}
-
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   const data = await res.json().catch(() => ({})) as { error?: string };
@@ -186,8 +140,19 @@ function shortTime(iso?: string, locale: ConsoleLocale = "en"): string {
 
 const COPY = {
   en: {
+    allRoots: "All Roots", up: "↑ Up", searchWorkspace: "Search repositories / subdirectories…",
+    enter: "Enter →", loading: "Loading…", noDirectories: "No directories found.", truncated: "More directories available. Narrow your search or enter a folder.",
+    scopeLabel: "Council scope", workspaceScope: "Local project (workspace)", brainstormScope: "Brainstorm only (brainstorm)",
+    brainstormHelp: "Read-only brainstorming with no repository bound. Select a real workspace before dispatching execution.",
+    rootCause: "Core Assessment", minimalPlan: "Minimal Plan", paths: "Affected Paths", risks: "Key Risks", verify: "Verification Command", fullDetails: "Full details",
+    consensus: "Unanimous Consensus", peerCritiques: "Peer Critiques", strongest: "Strongest Point", fatalFlaw: "Fatal Flaw", ranking: "Ranking",
+    history: "Round History", steering: "Follow-up Steering", steeringPlaceholder: "Add constraints, resolve disagreements, or ask for a different approach…",
+    nextRound: (n: number) => `Start Round ${n} →`, round: (n: number) => `Round ${n}`,
+    blindPhase: "Independent Blind Review", critiquePhase: "Anonymous Peer Critique", chairPhase: "Anonymous Chair Synthesis",
+    thinking: "Thinking…", failed: "Failed", completed: "Completed", readOnly: "Read-only", chair: "Chair", keepMode: "Keep current mode",
+    allowedPaths: "Allowed Paths (comma-separated)", maxFiles: "Max Diff Files", maxLines: "Max Diff Lines", budgetRoles: "Budget & Roles", unrestricted: "(unrestricted)", worker: "Worker", critic: "Critic", close: "Close",
     title: "Execution & Approval Cockpit",
-    subtitle: "Supervise persistent V2.2 workflow runs, Read-Only Multi-CLI Design Councils, DeliveryCards, heterogeneous reviews, and L2 approvals.",
+    subtitle: "Supervise persistent V2.3 workflow runs, Read-Only Multi-CLI Design Councils, DeliveryCards, heterogeneous reviews, and L2 approvals.",
     dispatchBtn: "+ Dispatch Run",
     councilBtn: "+ Design Council",
     councilsTab: "Councils",
@@ -198,12 +163,13 @@ const COPY = {
     councilPromptPlaceholder: "e.g., How should we fix timeout retry storms in src/multinode/router.ts without breaking backward compatibility?",
     councilParticipantsLabel: "Participating CLIs (Blind Parallel Round 1 · Read-Only)",
     councilModeLabel: "Deliberation Mode",
-    councilModeFull: "Full (Blind R1 + Chair Synthesis)",
+    councilModeFull: "Full (Blind Review + Anonymous Chair)",
+    councilModeDebate: "Debate (Blind Review + Peer Critique + Chair)",
     councilModeFast: "Fast (Blind R1 Side-by-Side)",
     councilChairLabel: "Round 2 Chair CLI",
     councilStartBtn: "Start Read-Only Council →",
     councilEmpty: "No design councils yet. Run a read-only multi-CLI review before touching code.",
-    councilProposalsTitle: "Round 1 Blind Proposals (Read-Only)",
+    councilProposalsTitle: "Independent Blind Proposals (Read-Only)",
     councilDisagreementsTitle: "Explicit Model Disagreements",
     councilContractTitle: "Frozen Execution Contract (Editable Before Dispatch)",
     councilFreezeBtn: "Freeze Contract & Start Governed Run →",
@@ -269,8 +235,19 @@ const COPY = {
     } as Record<WorkflowStatus, string>,
   },
   zh: {
+    allRoots: "全部目录", up: "↑ 上级", searchWorkspace: "搜索仓库 / 子目录…",
+    enter: "进入 →", loading: "加载中…", noDirectories: "未找到目录。", truncated: "还有更多目录，请缩小搜索范围或进入子目录。",
+    scopeLabel: "会审范围", workspaceScope: "关联本地项目 (workspace)", brainstormScope: "纯脑暴模式 (brainstorm)",
+    brainstormHelp: "以只读方式进行脑暴，不绑定仓库。启动执行前需选择真实的目标目录。",
+    rootCause: "核心判断", minimalPlan: "最小方案", paths: "涉及路径", risks: "关键风险", verify: "验证命令", fullDetails: "展开完整详情",
+    consensus: "核心共识", peerCritiques: "匿名交叉互评", strongest: "最强论点", fatalFlaw: "致命缺陷", ranking: "排名",
+    history: "历史轮次", steering: "补充意见 / 再辩一轮", steeringPlaceholder: "补充约束、澄清分歧，或提出新的方案方向…",
+    nextRound: (n: number) => `发起第 ${n} 轮会审 →`, round: (n: number) => `Round ${n}`,
+    blindPhase: "独立盲审", critiquePhase: "匿名互评", chairPhase: "匿名主席综合",
+    thinking: "思考中…", failed: "失败", completed: "已完成", readOnly: "只读", chair: "主席", keepMode: "沿用当前模式",
+    allowedPaths: "允许修改路径白名单（逗号分隔）", maxFiles: "最多修改文件数", maxLines: "最多修改行数", budgetRoles: "变更预算与分工", unrestricted: "（未限制）", worker: "工兵", critic: "审查", close: "关闭",
     title: "执行与审批驾驶舱",
-    subtitle: "统一监看 Synrex V2.2 持久工作流、只读多 CLI 会审（Design Council）、交付审查卡（DeliveryCard）、异构 Critic 审查与 L2 审批。",
+    subtitle: "统一监看 Synrex V2.3 持久工作流、只读多 CLI 会审（Design Council）、交付审查卡（DeliveryCard）、异构 Critic 审查与 L2 审批。",
     dispatchBtn: "+ 发起受控任务",
     councilBtn: "+ 多 CLI 会审",
     councilsTab: "会审",
@@ -281,13 +258,14 @@ const COPY = {
     councilPromptPlaceholder: "例如：如何最小改动修复 src/multinode/router.ts 的超时重试风暴，且不破坏旧协议？",
     councilParticipantsLabel: "参与盲审的 CLI（Round 1 并行只读）",
     councilModeLabel: "会审模式",
-    councilModeFull: "完整模式（盲审 + 主席收敛）",
-    councilModeFast: "极速模式（仅盲审并排对比）",
+    councilModeFull: "完整模式（盲审+匿名主席）",
+    councilModeDebate: "对抗互评（盲审+匿名互评+主席）",
+    councilModeFast: "极速模式（仅盲审并排）",
     councilChairLabel: "Round 2 主席（Chair）CLI",
     councilStartBtn: "启动只读会审 →",
     councilEmpty: "暂无多 CLI 会审记录。大改代码前先开一轮只读会审，可避免越改越大。",
-    councilProposalsTitle: "Round 1 独立盲审方案（严格只读）",
-    councilDisagreementsTitle: "暴露出的核心分歧（未和稀泥）",
+    councilProposalsTitle: "独立盲审方案（严格只读）",
+    councilDisagreementsTitle: "暴露出的核心分歧",
     councilContractTitle: "待冻结执行契约（派发前可微调）",
     councilFreezeBtn: "冻结契约并启动受控执行 →",
     councilOpenRunBtn: "查看已派发的受控任务 →",
@@ -353,6 +331,66 @@ const COPY = {
   },
 } as const;
 
+function WorkspacePicker({ locale, allowedRoots, value, onChange }: {
+  locale: ConsoleLocale; allowedRoots: string[]; value: string; onChange: (path: string) => void;
+}) {
+  const t = COPY[locale];
+  const [root, setRoot] = useState("");
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState<WorkspaceBrowseResult | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    setResult(null);
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ depth: "2" });
+      if (root) params.set("root", root);
+      if (query.trim()) params.set("q", query.trim());
+      void apiJson<WorkspaceBrowseResult>(`/console/api/workflows/browse?${params}`, { signal: controller.signal })
+        .then((data) => { if (!controller.signal.aborted) setResult(data); })
+        .catch((err: unknown) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err)); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }, 200);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [root, query]);
+  const navigate = (path: string) => { setRoot(path); setQuery(""); };
+  return <div className="ck-workspace-picker cw-field-full">
+    <div className="ck-policy-pills" role="group" aria-label={t.workspaceLabel}>
+      {["", ...allowedRoots].map((path) => <button key={path} type="button" title={path || t.allRoots}
+        className={`cw-chip ${root === path ? "selected" : ""}`} aria-pressed={root === path} onClick={() => navigate(path)}>
+        {path ? path.split(/[\\/]/).filter(Boolean).pop() || path : t.allRoots}
+      </button>)}
+      {result?.parentPath && <button type="button" className="cw-chip" onClick={() => navigate(result.parentPath!)}>{t.up}</button>}
+    </div>
+    <label className="cw-field"><span>{t.searchWorkspace}</span><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.searchWorkspace} /></label>
+    <div className="ck-directory-list" aria-busy={loading}>
+      {loading && <p role="status">{t.loading}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {!loading && !error && result?.entries.length === 0 && <p>{t.noDirectories}</p>}
+      {result?.entries.map((entry) => <div key={entry.path} className={`ck-directory-row ${value === entry.path ? "selected" : ""}`}>
+        <button type="button" className="ck-directory-select" aria-pressed={value === entry.path} onClick={() => onChange(entry.path)} title={entry.path}>
+          <strong>{entry.name} {entry.isGitRepo && <span className="ck-policy-tag">Git</span>} {entry.isRos2Pkg && <span className="ck-policy-tag">ROS2</span>}</strong>
+          <small>{entry.relativePath || entry.path}</small>
+        </button>
+        {entry.hasChildren && <button type="button" className="cw-chip" aria-label={`${t.enter} ${entry.name}`} onClick={() => navigate(entry.path)}>{t.enter}</button>}
+      </div>)}
+    </div>
+    {result?.truncated && <small>{t.truncated}</small>}
+    <label className="cw-field"><span>{t.workspaceLabel}</span><input required value={value} onChange={(e) => onChange(e.target.value)} placeholder={allowedRoots[0]} /></label>
+  </div>;
+}
+
+function ModePicker({ locale, value, onChange }: { locale: ConsoleLocale; value: CouncilMode; onChange: (mode: CouncilMode) => void }) {
+  const t = COPY[locale];
+  return <div className="ck-policy-pills" role="group" aria-label={t.councilModeLabel}>
+    {([ ["full", t.councilModeFull], ["debate", t.councilModeDebate], ["fast", t.councilModeFast] ] as const).map(([mode, label]) =>
+      <button type="button" key={mode} className={`cw-chip ${mode === value ? "selected" : ""}`} aria-pressed={mode === value} onClick={() => onChange(mode)}>{label}</button>)}
+  </div>;
+}
+
 function statusTone(status: string): string {
   if (status === "completed" || status === "passed" || status === "PASS" || status === "ready" || status === "dispatched") return "ok";
   if (status === "failed" || status === "blocked" || status === "BLOCK" || status === "cancelled") return "bad";
@@ -387,6 +425,11 @@ export function WorkflowCockpit({
   const [councilParticipants, setCouncilParticipants] = useState<string[]>([]);
   const [councilMode, setCouncilMode] = useState<CouncilMode>("full");
   const [councilChair, setCouncilChair] = useState("");
+  const [scopeMode, setScopeMode] = useState<"workspace" | "brainstorm">("workspace");
+  const [steeringPrompt, setSteeringPrompt] = useState("");
+  const [followupMode, setFollowupMode] = useState<CouncilMode | "">("");
+  const [contractWorkspace, setContractWorkspace] = useState("");
+  const [liveCouncil, setLiveCouncil] = useState<CouncilRecord | null>(null);
 
   // Editable frozen contract fields when inspecting a ready council
   const [contractGoal, setContractGoal] = useState("");
@@ -554,11 +597,43 @@ export function WorkflowCockpit({
     }
   }
 
-  const selectedCouncil = councils.find((c) => c.councilId === selectedCouncilId) ?? null;
+  const listedCouncil = councils.find((c) => c.councilId === selectedCouncilId) ?? null;
+  const selectedCouncil = liveCouncil?.councilId === selectedCouncilId &&
+    (!listedCouncil || liveCouncil.updatedAt >= listedCouncil.updatedAt) ? liveCouncil : listedCouncil;
+
+  useEffect(() => {
+    setSteeringPrompt("");
+    setFollowupMode("");
+    setContractWorkspace("");
+  }, [selectedCouncilId]);
+
+  useEffect(() => {
+    if (!selectedCouncilId || selectedCouncil?.status !== "running") return;
+    let stopped = false;
+    let request = 0;
+    let controller: AbortController | undefined;
+    const poll = async () => {
+      controller?.abort();
+      controller = new AbortController();
+      const current = ++request;
+      try {
+        const { council } = await apiJson<{ council: CouncilRecord }>(`/console/api/workflows/councils/${encodeURIComponent(selectedCouncilId)}`, { signal: controller.signal });
+        if (!stopped && current === request) {
+          setLiveCouncil(council);
+          if (council.status !== "running") window.clearInterval(timer);
+        }
+      } catch (err) {
+        if (!stopped && current === request && err instanceof Error && err.name !== "AbortError") setError(err.message);
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 2500);
+    void poll();
+    return () => { stopped = true; controller?.abort(); window.clearInterval(timer); };
+  }, [selectedCouncilId, selectedCouncil?.status]);
 
   useEffect(() => {
     if (!selectedCouncil?.contract) return;
-    const key = `${selectedCouncil.councilId}:${selectedCouncil.updatedAt}`;
+    const key = `${selectedCouncil.councilId}:${selectedCouncil.currentRound}`;
     if (hydratedCouncilKey === key) return;
     setHydratedCouncilKey(key);
     setContractGoal(selectedCouncil.contract.goal);
@@ -574,7 +649,7 @@ export function WorkflowCockpit({
 
   async function handleStartCouncil(e: FormEvent) {
     e.preventDefault();
-    if (!councilPrompt.trim() || councilParticipants.length === 0 || busyAction) return;
+    if (!councilPrompt.trim() || councilParticipants.length === 0 || busyAction || (scopeMode === "workspace" && !workspaceRoot.trim())) return;
     setBusyAction(true);
     setError("");
     try {
@@ -583,10 +658,12 @@ export function WorkflowCockpit({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           prompt: councilPrompt.trim(),
-          workspaceRoot,
+          workspaceRoot: scopeMode === "workspace" ? workspaceRoot.trim() : undefined,
+          scopeMode,
+          locale,
           participants: councilParticipants,
           mode: councilMode,
-          chairTarget: councilMode === "full" && councilChair ? councilChair : undefined,
+          chairTarget: councilMode !== "fast" && councilChair ? councilChair : undefined,
         }),
       });
       setCouncilPrompt("");
@@ -619,7 +696,7 @@ export function WorkflowCockpit({
   }
 
   async function handleDispatchCouncil(councilId: string) {
-    if (busyAction) return;
+    if (busyAction || (selectedCouncil?.scopeMode === "brainstorm" && !contractWorkspace.trim())) return;
     setBusyAction(true);
     setError("");
     try {
@@ -628,6 +705,7 @@ export function WorkflowCockpit({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           goal: contractGoal.trim() || undefined,
+          workspaceRoot: selectedCouncil?.scopeMode === "brainstorm" ? contractWorkspace.trim() : undefined,
           allowedPaths: contractPaths.split(/[,\n]/).map((s) => s.trim()).filter(Boolean),
           maxDiffFiles: Number(contractMaxFiles) > 0 ? Number(contractMaxFiles) : undefined,
           maxDiffLines: Number(contractMaxLines) > 0 ? Number(contractMaxLines) : undefined,
@@ -647,6 +725,24 @@ export function WorkflowCockpit({
     } finally {
       setBusyAction(false);
     }
+  }
+
+  async function handleFollowup(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedCouncil || selectedCouncil.status !== "ready" || busyAction || !steeringPrompt.trim()) return;
+    setBusyAction(true);
+    setError("");
+    try {
+      const { council } = await apiJson<{ council: CouncilRecord }>(`/console/api/workflows/councils/${encodeURIComponent(selectedCouncil.councilId)}/followup`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ steeringPrompt: steeringPrompt.trim(), expectedRound: selectedCouncil.currentRound, mode: followupMode || undefined }),
+      });
+      setLiveCouncil(council);
+      setCouncils((prev) => prev.map((c) => c.councilId === council.councilId ? council : c));
+      setSteeringPrompt("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally { setBusyAction(false); }
   }
 
   const nodes = config?.nodes ?? [];
@@ -794,7 +890,9 @@ export function WorkflowCockpit({
               ) : (
                 <>
                   {councils.map((council) => {
-                    const folder = council.workspaceRoot.split("/").filter(Boolean).pop() ?? council.workspaceRoot;
+                    const folder = council.scopeMode === "brainstorm" || !council.workspaceRoot
+                      ? t.brainstormScope
+                      : (council.workspaceRoot.split("/").filter(Boolean).pop() ?? council.workspaceRoot);
                     return (
                       <button
                         key={council.councilId}
@@ -825,19 +923,35 @@ export function WorkflowCockpit({
             {listView === "councils" ? (
               selectedCouncil ? (
                 <div className="ck-detail">
+                  {selectedCouncil.status === "running" && <div className="ck-live-progress" role="status" aria-live="polite">
+                    <span className="ck-policy-tag">{t.round(selectedCouncil.currentRound)} · {selectedCouncil.phase === "critique" ? t.critiquePhase : selectedCouncil.phase === "round2" ? t.chairPhase : t.blindPhase}</span>
+                    <div className="ck-policy-pills">
+                      {selectedCouncil.participants.map((target) => {
+                        const proposal = selectedCouncil.proposals.find((p) => p.target === target);
+                        const critique = selectedCouncil.peerCritiques.find((p) => p.reviewerTarget === target);
+                        const inCritique = selectedCouncil.phase === "critique" && proposal?.status === "completed";
+                        const finished = inCritique ? critique : proposal;
+                        const failed = inCritique ? Boolean(critique?.error) : proposal?.status === "failed";
+                        return <span key={target} className={`badge badge-${finished ? failed ? "bad" : "ok" : "pending"}`}>
+                          {target} {finished ? failed ? `✕ ${t.failed}` : `✓ ${Math.round(finished.durationMs / 1000)}s` : `⏳ ${t.thinking}`}
+                        </span>;
+                      })}
+                      {selectedCouncil.phase === "round2" && <span className="badge badge-pending">{t.chair} · {selectedCouncil.chairTarget || selectedCouncil.participants[0]} ⏳ {t.thinking}</span>}
+                    </div>
+                  </div>}
                   <div className="ck-detail-head">
                     <div className="grow">
                       <div className="ck-detail-badges">
                         <span className={`badge badge-${statusTone(selectedCouncil.status)}`}><i />{t.councilStatusMap[selectedCouncil.status] ?? selectedCouncil.status}</span>
-                        <span className="ck-policy-tag">READ-ONLY</span>
+                        <span className="ck-policy-tag">{t.readOnly}</span>
                         <span className="ck-policy-tag">{selectedCouncil.mode}</span>
-                        {selectedCouncil.chairTarget && <span className="ck-policy-tag">chair: {selectedCouncil.chairTarget}</span>}
+                        {selectedCouncil.chairTarget && <span className="ck-policy-tag">{t.chair}: {selectedCouncil.chairTarget}</span>}
                       </div>
                       <h2>{selectedCouncil.contract?.title || selectedCouncil.prompt.slice(0, 80)}</h2>
                       <p className="ck-detail-goal">{selectedCouncil.prompt}</p>
                       <div className="ck-detail-sub">
                         <code>{selectedCouncil.councilId}</code>
-                        <span>· {selectedCouncil.workspaceRoot}</span>
+                        <span>· {selectedCouncil.scopeMode === "brainstorm" || !selectedCouncil.workspaceRoot ? t.brainstormScope : selectedCouncil.workspaceRoot}</span>
                         <span>· {selectedCouncil.participants.join(", ")}</span>
                       </div>
                     </div>
@@ -867,38 +981,71 @@ export function WorkflowCockpit({
                     <div className="ck-section">
                       <h3>{t.councilProposalsTitle}</h3>
                       <div className="ck-proposal-grid">
-                        {selectedCouncil.proposals.map((p) => (
+                        {selectedCouncil.proposals.map((p) => {
+                          const label = p.anonLabel || Object.entries(selectedCouncil.labelMap).find(([, target]) => target === p.target)?.[0];
+                          return (
                           <div key={p.target} className="ck-mini-card">
                             <div className="ck-run-top">
-                              <strong>{p.target}</strong>
-                              <span className={`badge badge-${statusTone(p.status)}`}><i />{p.status}</span>
+                              <strong className="ck-reveal">{label ? `${label} · ${p.target}` : p.target}</strong>
+                              <span className={`badge badge-${statusTone(p.status)}`}><i />{p.status === "completed" ? t.completed : t.failed}</span>
                               <span className="ck-run-time">{Math.round(p.durationMs / 1000)}s</span>
                             </div>
                             {p.error ? (
                               <p className="form-error">{p.error}</p>
                             ) : (
                               <>
-                                <small><strong>Root Cause:</strong> {p.rootCause}</small>
-                                <p className="ck-step-note"><strong>Minimal Plan:</strong> {p.minimalPlan}</p>
+                                <div><strong>{t.rootCause}</strong><p className="ck-clamp-two">{p.rootCause}</p></div>
+                                <div><strong>{t.minimalPlan}</strong>
+                                  {p.planSteps?.length ? <ol className="ck-scan-list">{p.planSteps.slice(0, 5).map((step, i) => <li key={i}>{step}</li>)}</ol>
+                                    : <p className="ck-step-note">{p.minimalPlan.length > 220 ? `${p.minimalPlan.slice(0, 219)}…` : p.minimalPlan}</p>}
+                                </div>
                                 {p.allowedPaths.length > 0 && (
-                                  <div className="ck-policy-pills">
+                                  <div><strong>{t.paths}</strong><div className="ck-policy-pills">
                                     {p.allowedPaths.map((fp) => <code key={fp} className="ck-policy-tag">{fp}</code>)}
-                                  </div>
+                                  </div></div>
                                 )}
                                 {p.risks.length > 0 && (
-                                  <small><strong>Risks:</strong> {p.risks.join(" · ")}</small>
+                                  <div><strong>{t.risks}</strong><ul className="ck-scan-list">{p.risks.slice(0, 3).map((risk, i) => <li key={i}>{risk}</li>)}</ul></div>
                                 )}
-                                {p.verifyCommand && <small><strong>Verify:</strong> <code>{p.verifyCommand}</code></small>}
+                                {p.verifyCommand && <small><strong>{t.verify}:</strong> <code>{p.verifyCommand}</code></small>}
                               </>
                             )}
+                            <details className="ck-full-details"><summary>{t.fullDetails}</summary>
+                              <p className="ck-step-note">{p.minimalPlan}</p>
+                              {p.rawText && <pre>{p.rawText}</pre>}
+                            </details>
                           </div>
-                        ))}
+                        ); })}
                       </div>
                     </div>
                   )}
 
+                  {selectedCouncil.peerCritiques.length > 0 && <details className="ck-section ck-full-details">
+                    <summary>{t.peerCritiques} ({selectedCouncil.peerCritiques.length})</summary>
+                    <div className="ck-proposal-grid">{selectedCouncil.peerCritiques.map((critique, i) => <div className="ck-mini-card" key={i}>
+                      <strong>{critique.reviewerLabel} → {critique.targetLabel}</strong>
+                      {critique.error ? <p className="form-error">{critique.error}</p> : <>
+                        <p><strong>{t.strongest}:</strong> {critique.strongest}</p>
+                        <p><strong>{t.fatalFlaw}:</strong> {critique.fatalFlaw}</p>
+                        <p><strong>{t.ranking}:</strong> {critique.ranking.join(" → ")}</p>
+                      </>}
+                    </div>)}</div>
+                  </details>}
+                  {selectedCouncil.rounds.length > 0 && <details className="ck-section ck-full-details">
+                    <summary>{t.history} ({t.round(1)}–{selectedCouncil.rounds.at(-1)?.roundNo})</summary>
+                    {selectedCouncil.rounds.map((round) => <article className="ck-history-round" key={round.roundNo}>
+                      <h3>{t.round(round.roundNo)}</h3>
+                      <p className="ck-step-note">{round.steeringPrompt || selectedCouncil.prompt}</p>
+                      <p>{round.contract?.summary || "—"}</p>
+                      {!!round.contract?.disagreements.length && <><strong>{t.councilDisagreementsTitle}</strong><ul className="ck-scan-list">{round.contract.disagreements.map((d, i) => <li key={i}>{d}</li>)}</ul></>}
+                    </article>)}
+                  </details>}
+
                   {selectedCouncil.contract && (
                     <>
+                      {!!selectedCouncil.contract.unanimous?.length && <div className="ck-mini-card">
+                        <strong>{t.consensus}</strong><ul className="ck-scan-list">{selectedCouncil.contract.unanimous.map((point, i) => <li key={i}>{point}</li>)}</ul>
+                      </div>}
                       {selectedCouncil.contract.disagreements.length > 0 && (
                         <div className="ck-inline-approve">
                           <p><strong>{t.councilDisagreementsTitle}</strong></p>
@@ -910,11 +1057,24 @@ export function WorkflowCockpit({
                         </div>
                       )}
 
+                      {selectedCouncil.status === "ready" && <form className="ck-steering" onSubmit={handleFollowup}>
+                        <label className="cw-field"><span>{t.steering}</span>
+                          <textarea className="ck-textarea" rows={3} maxLength={8000} required value={steeringPrompt} onChange={(e) => setSteeringPrompt(e.target.value)} placeholder={t.steeringPlaceholder} />
+                        </label>
+                        <label className="cw-field"><span>{t.councilModeLabel}</span>
+                          <select value={followupMode} onChange={(e) => setFollowupMode(e.target.value as CouncilMode | "")}>
+                            <option value="">{t.keepMode}</option><option value="full">{t.councilModeFull}</option><option value="debate">{t.councilModeDebate}</option><option value="fast">{t.councilModeFast}</option>
+                          </select>
+                        </label>
+                        <button type="submit" className="ck-secondary-btn" disabled={busyAction || !steeringPrompt.trim()}>{busyAction ? t.starting : t.nextRound(selectedCouncil.currentRound + 1)}</button>
+                      </form>}
+
                       <div className="ck-section">
                         <h3>{t.councilContractTitle}</h3>
                         <p className="ck-detail-goal">{selectedCouncil.contract.summary}</p>
                         {selectedCouncil.status === "ready" ? (
                           <div className="cw-form-grid" style={{ marginTop: 12 }}>
+                            {selectedCouncil.scopeMode === "brainstorm" && <WorkspacePicker key={selectedCouncil.councilId} locale={locale} allowedRoots={config?.allowedRoots ?? []} value={contractWorkspace} onChange={setContractWorkspace} />}
                             <label className="cw-field cw-field-full">
                               <span>{t.goalLabel}</span>
                               <textarea
@@ -925,15 +1085,15 @@ export function WorkflowCockpit({
                               />
                             </label>
                             <label className="cw-field cw-field-full">
-                              <span>{locale === "zh" ? "允许修改路径白名单（逗号分隔）" : "Allowed Paths (comma-separated)"}</span>
+                              <span>{t.allowedPaths}</span>
                               <input value={contractPaths} onChange={(e) => setContractPaths(e.target.value)} placeholder="src/multinode/router.ts" />
                             </label>
                             <label className="cw-field">
-                              <span>{locale === "zh" ? "最多修改文件数" : "Max Diff Files"}</span>
+                              <span>{t.maxFiles}</span>
                               <input type="number" min={1} max={200} value={contractMaxFiles} onChange={(e) => setContractMaxFiles(e.target.value)} />
                             </label>
                             <label className="cw-field">
-                              <span>{locale === "zh" ? "最多修改行数" : "Max Diff Lines"}</span>
+                              <span>{t.maxLines}</span>
                               <input type="number" min={10} max={20000} value={contractMaxLines} onChange={(e) => setContractMaxLines(e.target.value)} />
                             </label>
                             <label className="cw-field cw-field-full">
@@ -967,7 +1127,7 @@ export function WorkflowCockpit({
                               <button
                                 type="button"
                                 className="cw-primary-btn"
-                                disabled={busyAction || !contractGoal.trim()}
+                                disabled={busyAction || !contractGoal.trim() || (selectedCouncil.scopeMode === "brainstorm" && !contractWorkspace.trim())}
                                 onClick={() => void handleDispatchCouncil(selectedCouncil.councilId)}
                               >
                                 {busyAction ? t.starting : t.councilFreezeBtn}
@@ -977,12 +1137,12 @@ export function WorkflowCockpit({
                         ) : (
                           <div className="ck-card-grid" style={{ marginTop: 10 }}>
                             <div className="ck-mini-card">
-                              <span className="ck-mini-lbl">Allowed Paths</span>
-                              <code>{selectedCouncil.contract.allowedPaths.join(", ") || "(unrestricted)"}</code>
+                              <span className="ck-mini-lbl">{t.paths}</span>
+                              <code>{selectedCouncil.contract.allowedPaths.join(", ") || t.unrestricted}</code>
                             </div>
                             <div className="ck-mini-card">
-                              <span className="ck-mini-lbl">Budget & Roles</span>
-                              <small>max {selectedCouncil.contract.maxDiffFiles}f / {selectedCouncil.contract.maxDiffLines}L · worker: {selectedCouncil.contract.recommendedWorker ?? "—"} · critic: {selectedCouncil.contract.recommendedCritic ?? "—"}</small>
+                              <span className="ck-mini-lbl">{t.budgetRoles}</span>
+                              <small>{t.maxFiles}: {selectedCouncil.contract.maxDiffFiles} · {t.maxLines}: {selectedCouncil.contract.maxDiffLines} · {t.worker}: {selectedCouncil.contract.recommendedWorker ?? "—"} · {t.critic}: {selectedCouncil.contract.recommendedCritic ?? "—"}</small>
                             </div>
                           </div>
                         )}
@@ -1171,7 +1331,7 @@ export function WorkflowCockpit({
                 <h2>{t.modalTitle}</h2>
                 <p>{t.modalSub}</p>
               </div>
-              <button type="button" className="cw-icon-btn" onClick={() => setDispatchOpen(false)} aria-label="Close">×</button>
+              <button type="button" className="cw-icon-btn" onClick={() => setDispatchOpen(false)} aria-label={t.close}>×</button>
             </div>
 
             <div className="cw-form-grid">
@@ -1187,14 +1347,7 @@ export function WorkflowCockpit({
                 />
               </label>
 
-              <label className="cw-field cw-field-full">
-                <span>{t.workspaceLabel}</span>
-                <select value={workspaceRoot} onChange={(e) => setWorkspaceRoot(e.target.value)}>
-                  {(config?.allowedRoots ?? []).map((root) => (
-                    <option key={root} value={root}>{root}</option>
-                  ))}
-                </select>
-              </label>
+              <WorkspacePicker locale={locale} allowedRoots={config?.allowedRoots ?? []} value={workspaceRoot} onChange={setWorkspaceRoot} />
 
               <div className="cw-field cw-field-full">
                 <span>{t.policyLabel}</span>
@@ -1301,7 +1454,7 @@ export function WorkflowCockpit({
             </div>
 
             <div className="cw-modal-foot">
-              <button type="submit" className="cw-primary-btn" disabled={busyAction || !goal.trim()}>
+              <button type="submit" className="cw-primary-btn" disabled={busyAction || !goal.trim() || !workspaceRoot.trim()}>
                 {busyAction ? t.starting : t.startBtn}
               </button>
             </div>
@@ -1317,7 +1470,7 @@ export function WorkflowCockpit({
                 <h2>{t.councilModalTitle}</h2>
                 <p>{t.councilModalSub}</p>
               </div>
-              <button type="button" className="cw-icon-btn" onClick={() => setCouncilModalOpen(false)} aria-label="Close">×</button>
+              <button type="button" className="cw-icon-btn" onClick={() => setCouncilModalOpen(false)} aria-label={t.close}>×</button>
             </div>
 
             <div className="cw-form-grid">
@@ -1333,14 +1486,14 @@ export function WorkflowCockpit({
                 />
               </label>
 
-              <label className="cw-field cw-field-full">
-                <span>{t.workspaceLabel}</span>
-                <select value={workspaceRoot} onChange={(e) => setWorkspaceRoot(e.target.value)}>
-                  {(config?.allowedRoots ?? []).map((root) => (
-                    <option key={root} value={root}>{root}</option>
-                  ))}
-                </select>
-              </label>
+              <div className="cw-field cw-field-full">
+                <span>{t.scopeLabel}</span>
+                <div className="ck-policy-pills" role="group" aria-label={t.scopeLabel}>
+                  {([ ["workspace", t.workspaceScope], ["brainstorm", t.brainstormScope] ] as const).map(([scope, label]) =>
+                    <button key={scope} type="button" className={`cw-chip ${scopeMode === scope ? "selected" : ""}`} aria-pressed={scopeMode === scope} onClick={() => setScopeMode(scope)}>{label}</button>)}
+                </div>
+              </div>
+              {scopeMode === "workspace" ? <WorkspacePicker locale={locale} allowedRoots={config?.allowedRoots ?? []} value={workspaceRoot} onChange={setWorkspaceRoot} /> : <p className="ck-detail-goal cw-field-full">{t.brainstormHelp}</p>}
 
               <div className="cw-field cw-field-full">
                 <span>{t.councilParticipantsLabel}</span>
@@ -1374,17 +1527,10 @@ export function WorkflowCockpit({
 
               <div className="cw-field cw-field-full">
                 <span>{t.councilModeLabel}</span>
-                <div className="ck-policy-pills">
-                  <button type="button" className={`cw-chip ${councilMode === "full" ? "selected" : ""}`} onClick={() => setCouncilMode("full")}>
-                    {t.councilModeFull}
-                  </button>
-                  <button type="button" className={`cw-chip ${councilMode === "fast" ? "selected" : ""}`} onClick={() => setCouncilMode("fast")}>
-                    {t.councilModeFast}
-                  </button>
-                </div>
+                <ModePicker locale={locale} value={councilMode} onChange={setCouncilMode} />
               </div>
 
-              {councilMode === "full" && enabledWorkers.length > 0 && (
+              {councilMode !== "fast" && enabledWorkers.length > 0 && (
                 <label className="cw-field cw-field-full">
                   <span>{t.councilChairLabel}</span>
                   <select value={councilChair} onChange={(e) => setCouncilChair(e.target.value)}>
@@ -1395,7 +1541,7 @@ export function WorkflowCockpit({
             </div>
 
             <div className="cw-modal-foot">
-              <button type="submit" className="cw-primary-btn" disabled={busyAction || !councilPrompt.trim() || councilParticipants.length === 0}>
+              <button type="submit" className="cw-primary-btn" disabled={busyAction || !councilPrompt.trim() || councilParticipants.length === 0 || (scopeMode === "workspace" && !workspaceRoot.trim())}>
                 {busyAction ? t.starting : t.councilStartBtn}
               </button>
             </div>
