@@ -13,6 +13,7 @@ import { openDatabase } from "./db/client.js";
 import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { readConsoleSnapshot } from "./console-snapshot.js";
 import { CodingWorkflowStore } from "./coding-workflows.js";
+import { WorkflowRuntime } from "./workflow-runtime.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
 import { ToolInvoker } from "./tool-invoker.js";
 import * as z from "zod/v4";
@@ -316,4 +317,81 @@ test("Command Workbench HTTP endpoints enforce owner auth, CSRF, and execute rou
     method: "DELETE",
     headers: { cookie, origin },
   })).status, 200);
+});
+
+test("V2.1 Workflow Cockpit endpoints enforce auth/CSRF/allowedRoots and start governed runs", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-wf-"));
+  const allowedRoot = path.join(stateDir, "repo");
+  await mkdir(allowedRoot, { recursive: true });
+  const runtime = new WorkflowRuntime({
+    stateDir,
+    commandExecutor: {
+      run: async () => ({ exitCode: 0, output: "ok" }),
+    },
+  });
+  const app = express();
+  const ownerToken = "cockpit-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, {
+    stateDir,
+    publicBaseUrl: origin,
+    allowedRoots: [allowedRoot],
+    oauth: { ownerToken },
+    subagents: { enabled: true, instructions: "on-demand", providers: [] },
+  } as unknown as ServerConfig, {
+    workflowRuntime: runtime,
+    nodeAlias: "swy1",
+    listWorkers: () => [
+      { id: "codex", enabled: true, available: true },
+      { id: "antigravity", enabled: true, available: true },
+    ],
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    await runtime.close();
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/config`)).status, 401);
+  const cfg = await (await fetch(`${base}/config`, { headers: { cookie } })).json() as {
+    available: boolean; nodeAlias: string; allowedRoots: string[]; workers: Array<{ id: string }>;
+  };
+  assert.equal(cfg.available, true);
+  assert.equal(cfg.nodeAlias, "swy1");
+  assert.deepEqual(cfg.allowedRoots, [allowedRoot]);
+  assert.equal(cfg.workers.length, 2);
+
+  // Reject wrong origin and outside allowedRoots
+  assert.equal((await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ goal: "Check tests", workspaceRoot: allowedRoot, verifyCommand: "echo ok" }),
+  })).status, 403);
+  assert.equal((await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ goal: "Escape root", workspaceRoot: "/etc", verifyCommand: "echo ok" }),
+  })).status, 400);
+
+  // Start a governed run with verify + L2 approval gate
+  const startedResp = await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      goal: "Verify cockpit pipeline",
+      workspaceRoot: allowedRoot,
+      policy: "direct",
+      verifyCommand: "echo ok",
+      requireApproval: true,
+    }),
+  });
+  assert.equal(startedResp.status, 201);
+  const started = await startedResp.json() as { run: { runId: string; steps: Array<{ kind: string }> } };
+  assert.match(started.run.runId, /^wfr_[a-f0-9]{24}$/);
+  assert.deepEqual(started.run.steps.map((s) => s.kind), ["verify", "approval"]);
 });

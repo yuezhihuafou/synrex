@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-export type CommandProvider = "cli" | "openai" | "anthropic" | "gemini";
+export type CommandProvider = "openai" | "anthropic" | "gemini";
 
 export interface CommandSession {
   id: string;
@@ -38,14 +38,13 @@ export interface CommandMessage {
   createdAt: string;
 }
 
-const VALID_PROVIDERS = new Set<CommandProvider>(["cli", "openai", "anthropic", "gemini"]);
+const VALID_PROVIDERS = new Set<CommandProvider>(["openai", "anthropic", "gemini"]);
 
 export function isCommandProvider(value: unknown): value is CommandProvider {
   return typeof value === "string" && VALID_PROVIDERS.has(value as CommandProvider);
 }
 
 export function defaultModelForProvider(provider: CommandProvider): string {
-  if (provider === "cli") return "codex";
   if (provider === "anthropic") return "claude-sonnet-4-5";
   if (provider === "gemini") return "gemini-2.5-pro";
   return "gpt-4.1";

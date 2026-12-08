@@ -1361,3 +1361,240 @@ td code { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink); }
   .metrics, .metric-grid, .usage-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .columns, .workflows-columns, .node-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- V2.1 Execution & Approval Cockpit ---------- */
+.ops-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.ck-wrap { display: flex; flex-direction: column; gap: 18px; }
+
+.ck-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ck-header h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.03em; margin: 0 0 6px; }
+.ck-header p { font-size: 13px; color: var(--ink-3); margin: 0; max-width: 600px; line-height: 1.55; }
+
+.ck-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ck-stats { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.ck-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.ck-stat-pill strong { color: var(--ink); font-weight: 700; }
+.ck-stat-pill.warn { background: var(--warn-bg); border-color: rgba(245, 158, 11, 0.35); color: var(--warn-ink); }
+.ck-stat-pill.warn strong { color: var(--warn-ink); }
+
+.ck-approvals {
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--warn-bg);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ck-approvals-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 13px;
+  color: var(--warn-ink);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.2);
+}
+.ck-approval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  background: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid rgba(245, 158, 11, 0.14);
+  flex-wrap: wrap;
+}
+.ck-approval-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ck-approval-title strong { font-size: 13.5px; color: var(--ink); }
+.ck-approval-row small { display: block; margin-top: 4px; font-size: 11.5px; color: var(--ink-3); }
+.ck-approval-btns { display: flex; gap: 8px; }
+
+.ck-btn-ok {
+  border: 0;
+  background: var(--ok-ink);
+  color: #fff;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ck-btn-ok:hover:not(:disabled) { opacity: 0.9; }
+.ck-btn-bad {
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: var(--bad-bg);
+  color: var(--bad-ink);
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ck-btn-bad:hover:not(:disabled) { background: #fee2e2; }
+
+.ck-empty {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 48px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.ck-empty h2 { font-size: 18px; margin: 0 0 8px; }
+.ck-empty p { max-width: 520px; font-size: 13.5px; line-height: 1.65; color: var(--ink-3); margin: 0 0 20px; }
+
+.ck-grid {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ck-run-list { display: flex; flex-direction: column; max-height: 70vh; overflow-y: auto; }
+.ck-run-item {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  text-align: left;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background 0.12s;
+}
+.ck-run-item:hover { background: var(--bg-subtle); }
+.ck-run-item.active { background: var(--bg-active); }
+.ck-run-top { display: flex; align-items: center; gap: 6px; }
+.ck-run-time { margin-left: auto; font-size: 11px; color: var(--ink-4); }
+.ck-run-title { font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.4; }
+.ck-run-meta { display: flex; gap: 6px; font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
+
+.ck-policy-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-2);
+}
+
+.ck-risk-tag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.ck-risk-tag.risk-low { background: var(--ok-bg); color: var(--ok-ink); }
+.ck-risk-tag.risk-medium { background: var(--warn-bg); color: var(--warn-ink); }
+.ck-risk-tag.risk-high { background: var(--bad-bg); color: var(--bad-ink); }
+
+.ck-detail { padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+.ck-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ck-detail-badges { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.ck-detail-head h2 { font-size: 18px; margin: 0 0 6px; letter-spacing: -0.02em; }
+.ck-detail-goal { font-size: 13px; color: var(--ink-2); line-height: 1.6; margin: 0 0 8px; }
+.ck-detail-sub { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 6px; flex-wrap: wrap; }
+.ck-detail-sub code { font-family: var(--font-mono); color: var(--ink-2); }
+
+.ck-inline-approve {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--warn-bg);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.ck-inline-approve p { font-size: 13px; margin: 0 0 10px; color: var(--warn-ink); }
+.ck-approve-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.ck-section { border-top: 1px solid var(--border); padding-top: 16px; }
+.ck-section h3 { font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.ck-steps { display: flex; flex-direction: column; gap: 8px; }
+.ck-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+.ck-step-row strong { display: block; font-size: 13px; color: var(--ink); }
+.ck-step-row small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+.ck-step-note { font-size: 12px; color: var(--ink-2); margin: 6px 0 0; line-height: 1.5; white-space: pre-wrap; }
+.ck-step-badge { font-size: 11px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; }
+
+.ck-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ck-mini-card {
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border-radius: 11px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ck-mini-full { grid-column: 1 / -1; }
+.ck-mini-lbl { font-size: 11px; font-weight: 700; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.ck-mini-card strong { font-size: 13.5px; color: var(--ink); }
+.ck-mini-card small { font-size: 12px; color: var(--ink-3); }
+.ck-add { color: var(--ok-ink); }
+.ck-del { color: var(--bad-ink); }
+.ck-file-list { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 3px; }
+.ck-file-list code { font-family: var(--font-mono); font-size: 11px; color: var(--ink-2); }
+
+.ck-checks { display: flex; flex-direction: column; gap: 6px; }
+.ck-check-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ck-check-row code { font-family: var(--font-mono); font-size: 11.5px; }
+
+.ck-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+.ck-textarea:focus { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.08); }
+.ck-policy-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+
+@media (max-width: 860px) {
+  .ck-grid { grid-template-columns: 1fr; }
+  .ck-card-grid { grid-template-columns: 1fr; }
+  .ck-textarea { font-size: 16px; }
+}

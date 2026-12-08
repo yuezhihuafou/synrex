@@ -19,27 +19,35 @@ import {
 } from "./command-workbench-store.js";
 import {
   envProviderAvailability,
-  parseCliModelSpec,
   redactKey,
   runCommandTurn,
   validateProviderBaseUrl,
-  type CommandCliRunner,
   type CommandToolExecutor,
 } from "./command-workbench-llm.js";
-import { withCodingWorkflowStore } from "./coding-workflows.js";
+import { withCodingWorkflowStore, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
 import type { WorkflowRuntime } from "./workflow-runtime.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
-  cliRunner?: CommandCliRunner;
   listNodes?: () => Array<{ id: string; alias?: string; kind: string; health: string; os?: string }>;
   systemInstructions?: string;
   fetchImpl?: typeof fetch;
 }
 
+export interface WorkflowWorkerInfo {
+  id: string;
+  enabled: boolean;
+  available: boolean;
+  model?: string;
+  reason?: string;
+}
+
 export interface SynrexConsoleOptions {
   commandRuntime?: CommandWorkbenchRuntime;
   workflowRuntime?: WorkflowRuntime;
+  openWorkspace?: (input: { path: string; mode: "worktree" | "checkout" }) => Promise<{ id: string; root: string }>;
+  listWorkers?: () => WorkflowWorkerInfo[];
+  nodeAlias?: string;
 }
 
 export interface SynrexConsoleHandle {
@@ -399,18 +407,10 @@ export function registerSynrexConsole(
       description: tool.description.slice(0, 220),
     })) : [];
     const nodes = runtime?.listNodes?.() ?? [];
-    const cliProviders = runtime?.cliRunner?.listProviders() ?? [];
-    const firstAvailableCli = cliProviders.find((p) => p.available)?.id;
-    const allowedRoots = runtime?.cliRunner?.allowedRoots() ?? config.allowedRoots ?? [];
     res.json({
       available: Boolean(runtime),
-      defaultProvider: firstAvailableCli ? "cli" : "openai",
-      defaultCliProvider: firstAvailableCli ?? "codex",
-      cliProviders,
-      allowedRoots,
       envKeys: envProviderAvailability(),
       defaultModels: {
-        cli: firstAvailableCli ?? defaultModelForProvider("cli"),
         openai: defaultModelForProvider("openai"),
         anthropic: defaultModelForProvider("anthropic"),
         gemini: defaultModelForProvider("gemini"),
@@ -432,13 +432,12 @@ export function registerSynrexConsole(
     if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
     try {
       const body = req.body ?? {};
-      const firstCli = options.commandRuntime?.cliRunner?.listProviders().find((p) => p.available)?.id;
-      const provider = body.provider !== undefined ? body.provider : (firstCli ? "cli" : "openai");
+      const provider = body.provider !== undefined ? body.provider : "openai";
       if (!isCommandProvider(provider)) {
-        res.status(400).json({ error: "Unsupported provider. Use cli, openai, anthropic, or gemini." });
+        res.status(400).json({ error: "Unsupported provider. Use openai, anthropic, or gemini." });
         return;
       }
-      if (provider !== "cli" && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
         validateProviderBaseUrl(provider, body.baseUrl);
       }
       const session = getWorkbenchStore().createSession({
@@ -494,13 +493,9 @@ export function registerSynrexConsole(
         res.status(400).json({ error: "Unsupported provider" });
         return;
       }
-      if (nextProvider !== "cli" && typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+      if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
         validateProviderBaseUrl(nextProvider, body.baseUrl);
       }
-      const nextModel = typeof body.model === "string" ? body.model : existing.model;
-      const cliChanged = existing.provider !== nextProvider
-        || (nextProvider === "cli" && parseCliModelSpec(existing.model).cliId !== parseCliModelSpec(nextModel).cliId)
-        || (typeof body.workspaceHint === "string" && body.workspaceHint.trim() !== (existing.workspaceHint ?? ""));
       const session = store.updateSession(id, {
         title: typeof body.title === "string" ? body.title : undefined,
         provider: nextProvider,
@@ -508,7 +503,6 @@ export function registerSynrexConsole(
         baseUrl: body.baseUrl === null ? null : typeof body.baseUrl === "string" ? body.baseUrl : undefined,
         nodeHint: body.nodeHint === null ? null : typeof body.nodeHint === "string" ? body.nodeHint : undefined,
         workspaceHint: body.workspaceHint === null ? null : typeof body.workspaceHint === "string" ? body.workspaceHint : undefined,
-        ...(cliChanged ? { cliSessionId: null } : {}),
       });
       res.json({ session });
     } catch (error) {
@@ -579,7 +573,6 @@ export function registerSynrexConsole(
           maxWallMs,
           systemInstructions: runtime.systemInstructions ?? "",
           executor: runtime.executor,
-          cliRunner: runtime.cliRunner,
           store,
           fetchImpl: runtime.fetchImpl,
           signal: controller.signal,
@@ -677,7 +670,6 @@ export function registerSynrexConsole(
           maxWallMs,
           systemInstructions: runtime.systemInstructions ?? "",
           executor: runtime.executor,
-          cliRunner: runtime.cliRunner,
           store,
           fetchImpl: runtime.fetchImpl,
           signal: controller.signal,
@@ -715,12 +707,155 @@ export function registerSynrexConsole(
   });
 
   const runIdPattern = /^wfr_[a-f0-9]{24}$/;
+  const isInsideAllowedRoots = (candidate: string): boolean => {
+    const roots = config.allowedRoots ?? [];
+    if (roots.length === 0) return false;
+    const resolvedCandidate = path.resolve(candidate);
+    return roots.some((root) => {
+      const resolvedRoot = path.resolve(root);
+      const rel = path.relative(resolvedRoot, resolvedCandidate);
+      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+    });
+  };
+
+  app.get("/console/api/workflows/config", auth, (_req, res) => {
+    const workers = options.listWorkers?.() ?? [];
+    const nodes = options.commandRuntime?.listNodes?.() ?? [];
+    res.json({
+      available: Boolean(options.workflowRuntime),
+      nodeAlias: options.nodeAlias ?? config.node?.alias ?? null,
+      allowedRoots: config.allowedRoots ?? [],
+      subagentsEnabled: Boolean(config.subagents?.enabled),
+      workers,
+      nodes,
+    });
+  });
+
   app.get("/console/api/workflows/runs", auth, (req, res) => {
     const includeTerminal = req.query.includeTerminal === "1" || req.query.includeTerminal === "true";
     const runs = options.workflowRuntime
       ? options.workflowRuntime.listRuns({ includeTerminal, limit: 50 })
       : withCodingWorkflowStore(config.stateDir, (store) => store.listRuns({ includeTerminal, limit: 50 }));
     res.json({ runs });
+  });
+
+  app.post("/console/api/workflows/runs", auth, express.json({ limit: "32kb" }), async (req, res) => {
+    if (!sameOrigin(req)) { res.status(403).json({ error: "Origin rejected" }); return; }
+    if (!options.workflowRuntime) { res.status(503).json({ error: "WorkflowRuntime unavailable" }); return; }
+    const body = req.body ?? {};
+    const goal = typeof body.goal === "string" ? body.goal.trim().slice(0, 4000) : "";
+    if (!goal) { res.status(400).json({ error: "Goal is required." }); return; }
+    const title = typeof body.title === "string" && body.title.trim()
+      ? body.title.trim().slice(0, 120)
+      : goal.replace(/\s+/g, " ").slice(0, 80);
+    const requestedRoot = typeof body.workspaceRoot === "string" && body.workspaceRoot.trim()
+      ? body.workspaceRoot.trim()
+      : (config.allowedRoots?.[0] ?? "");
+    if (!requestedRoot || !isInsideAllowedRoots(requestedRoot)) {
+      res.status(400).json({ error: "Workspace root must be inside configured allowedRoots." });
+      return;
+    }
+    const policyRaw = typeof body.policy === "string" ? body.policy : "guarded-coding";
+    const policy: WorkflowRunPolicy = (["direct", "guarded-coding", "research-iteration", "custom"].includes(policyRaw)
+      ? policyRaw
+      : "guarded-coding") as WorkflowRunPolicy;
+    const workerTarget = typeof body.workerTarget === "string" ? body.workerTarget.trim().slice(0, 64) : "";
+    const criticTarget = typeof body.criticTarget === "string" ? body.criticTarget.trim().slice(0, 64) : "";
+    const verifyCommand = typeof body.verifyCommand === "string" ? body.verifyCommand.trim().slice(0, 2000) : "";
+    const writeMode = body.writeMode === "read_only" ? "read_only" as const : "workspace_write" as const;
+    const requireApproval = body.requireApproval === true;
+    const wantWorktree = body.isolatedWorktree !== false && writeMode !== "read_only";
+    const criteria = Array.isArray(body.acceptanceCriteria)
+      ? body.acceptanceCriteria
+          .filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item: string) => item.trim().slice(0, 1000))
+          .slice(0, 20)
+      : [];
+    const acceptanceCriteria = criteria.length > 0 ? criteria : [goal];
+
+    const steps: WorkflowStepSpec[] = [];
+    if (workerTarget) {
+      steps.push({
+        id: "work",
+        kind: "agent",
+        title: `Run ${workerTarget} worker`,
+        target: workerTarget,
+        prompt: goal,
+        writeMode,
+      });
+    }
+    if (verifyCommand) {
+      steps.push({
+        id: "verify",
+        kind: "verify",
+        title: "Verify checks",
+        command: verifyCommand,
+      });
+    }
+    if (!workerTarget && !verifyCommand) {
+      res.status(400).json({ error: "Select a worker target or provide a verification command." });
+      return;
+    }
+    if (policy === "guarded-coding" && workerTarget && criticTarget && criticTarget !== workerTarget) {
+      steps.push({
+        id: "review",
+        kind: "review",
+        title: `Heterogeneous review (${criticTarget})`,
+        workerTarget,
+        criticTarget,
+      });
+    }
+    if (requireApproval) {
+      steps.push({
+        id: "approval",
+        kind: "approval",
+        title: "Owner approval gate",
+        governanceTier: "L2",
+        approvalReason: `Approve completion & changes for: ${title}`,
+      });
+    }
+
+    let resolvedRoot = path.resolve(requestedRoot);
+    let workspaceId: string | undefined;
+    let usedWorktree = false;
+    if (options.openWorkspace) {
+      try {
+        const opened = await options.openWorkspace({
+          path: resolvedRoot,
+          mode: wantWorktree ? "worktree" : "checkout",
+        });
+        workspaceId = opened.id;
+        resolvedRoot = opened.root;
+        usedWorktree = wantWorktree && resolvedRoot !== path.resolve(requestedRoot);
+      } catch {
+        if (wantWorktree) {
+          try {
+            const fallback = await options.openWorkspace({ path: resolvedRoot, mode: "checkout" });
+            workspaceId = fallback.id;
+            resolvedRoot = fallback.root;
+          } catch {
+            // Fall back to verified allowedRoot directly.
+          }
+        }
+      }
+    }
+
+    try {
+      const run = options.workflowRuntime.startRun({
+        title,
+        goal,
+        workspaceRoot: resolvedRoot,
+        workspaceId,
+        nodeAlias: options.nodeAlias ?? config.node?.alias ?? undefined,
+        acceptanceCriteria,
+        policy,
+        steps,
+        guardrails: criticTarget && criticTarget !== workerTarget ? { criticTarget } : undefined,
+      });
+      res.status(201).json({ run, workspaceId, workspaceRoot: resolvedRoot, isolatedWorktree: usedWorktree });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : "Failed to start workflow run" });
+    }
   });
 
   app.get("/console/api/workflows/runs/:runId", auth, (req, res) => {

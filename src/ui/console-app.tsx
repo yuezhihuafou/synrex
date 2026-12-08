@@ -3,10 +3,11 @@ import { createRoot } from "react-dom/client";
 import { analyzeBrowserTransport } from "../browser-transport-analysis.js";
 import { LegacyDiagnostics } from "./console-legacy-diagnostics.js";
 import { CommandWorkbench } from "./command-workbench.js";
+import { WorkflowCockpit } from "./workflow-cockpit.js";
 import { consoleStrings, loadConsoleLocale, saveConsoleLocale, type ConsoleLocale } from "./console-i18n.js";
 import "./console-app.css";
 
-type View = "command" | "overview" | "usage" | "workflows" | "workspaces" | "tasks" | "nodes" | "diagnostics" | "correlation" | "resources" | "memory" | "enrollment";
+type View = "runs" | "nodes" | "tasks" | "command" | "overview" | "usage" | "workflows" | "workspaces" | "diagnostics" | "correlation" | "resources" | "memory" | "enrollment";
 type Usage = {generatedAt?:string;status?:string;requests?:number;completed?:number;failed?:number;toolCalls?:number;
   mcpWire?:{inputBytes:number;outputBytes:number;observedInputRequests:number;observedOutputRequests:number};
   duration?:{observedRequests:number;meanMs:number|null};
@@ -1030,7 +1031,7 @@ function App() {
   },[]);
   const [auth,setAuth]=useState<boolean|null>(null);
   const [data,setData]=useState<Snapshot|null>(null);
-  const [view,setView]=useState<View>("command");
+  const [view,setView]=useState<View>("runs");
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
   const [clock,setClock]=useState(Date.now());
@@ -1094,31 +1095,37 @@ try{
     return <CommandWorkbench
       locale={locale}
       toggleLocale={toggleLocale}
-      onOpenOps={()=>setView("nodes")}
+      onBackToCockpit={()=>setView("runs")}
       onLogout={()=>void logout()}
     />;
   }
   const meta=s.menus[view] ?? { title: view, caption: "" };
   const ageMs=clock-Date.parse(data?.generatedAt??"");
   const stale=!data||Boolean(data.snapshotStale)||data.sourceHealth?.available===false||!Number.isFinite(ageMs)||ageMs>45000||Boolean(error);
-  const directView = view === "enrollment" || view === "workspaces";
-  const primaryOps: View[] = ["nodes", "tasks", "workflows", "workspaces"];
-  const extraOps: View[] = ["overview", "enrollment", "usage", "diagnostics", "correlation", "resources", "memory"];
+  const directView = view === "runs" || view === "enrollment" || view === "workspaces";
+  const primaryTabs: Array<{ id: View; label: string }> = [
+    { id: "runs", label: locale === "zh" ? "执行驾驶舱" : "Runs" },
+    { id: "nodes", label: s.menus.nodes?.title ?? "Nodes" },
+    { id: "tasks", label: s.menus.tasks?.title ?? "Tasks" },
+    { id: "command", label: locale === "zh" ? "BYO-API" : "BYO-API" },
+  ];
+  const extraOps: View[] = ["workspaces", "workflows", "enrollment", "overview", "usage", "diagnostics", "correlation", "resources", "memory"];
   const isExtra = extraOps.includes(view);
   return <div className="ops-shell">
     <header className="ops-topbar">
       <div className="ops-topbar-left">
-        <button type="button" className="ops-back-btn" onClick={()=>setView("command")}>
-          ← {s.menus.command?.title ?? "Command"}
+        <button type="button" className="ops-brand-btn" onClick={()=>setView("runs")}>
+          <span className="cw-logo">S</span>
+          <strong>Synrex</strong>
         </button>
-        <div className="ops-tabs" role="tablist" aria-label="Synrex Ops">
-          {primaryOps.map(id=><button key={id} type="button" role="tab" aria-selected={view===id}
-            className={`ops-tab ${view===id?"active":""}`} onClick={()=>setView(id)}>
-            {s.menus[id]?.title ?? id}
+        <div className="ops-tabs" role="tablist" aria-label="Synrex Navigation">
+          {primaryTabs.map(tab=><button key={tab.id} type="button" role="tab" aria-selected={view===tab.id}
+            className={`ops-tab ${view===tab.id?"active":""}`} onClick={()=>setView(tab.id)}>
+            {tab.label}
           </button>)}
           <select
             className={`ops-more-select ${isExtra?"active":""}`}
-            aria-label={locale==="zh"?"更多运维视图":"More ops views"}
+            aria-label={locale==="zh"?"更多视图":"More views"}
             value={isExtra ? view : ""}
             onChange={e=>{ if(e.target.value) setView(e.target.value as View); }}
           >
@@ -1135,19 +1142,20 @@ try{
       </div>
     </header>
     <main className="ops-main">
-      <div className="ops-head">
+      {view!=="runs"&&<div className="ops-head">
         <div>
           <h1>{view==="overview"?s.overviewHeading:meta.title}</h1>
           <p>{view==="overview"?s.overviewSubtitle:meta.caption}</p>
         </div>
         <span className="ops-stamp">{s.updatedAt} {time(data?.generatedAt)}</span>
-      </div>
+      </div>}
       {!directView&&stale&&<div className="error-banner" role="alert">{s.staleBanner}</div>}
       {!directView&&data?.sourceHealth?.available===false&&<div className="error-banner" role="alert">
         {s.sourceHealthBanner(data.sourceHealth.unavailable)}
       </div>}
       {!directView&&error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>{s.retry}</button></div>}
-      {view==="enrollment"?<EnrollmentPage locale={locale}/>
+      {view==="runs"?<WorkflowCockpit locale={locale} onOpenNodes={()=>setView("nodes")}/>
+        :view==="enrollment"?<EnrollmentPage locale={locale}/>
         :view==="workspaces"?<Workspaces/>
         :data?<>{view==="overview"&&<Overview d={data} go={setView}/>}
         {view==="usage"&&<Usage d={data}/>}

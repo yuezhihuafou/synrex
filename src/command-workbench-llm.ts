@@ -22,38 +22,6 @@ export type CommandStreamEvent =
   | { type: "done"; result: CommandTurnResult }
   | { type: "error"; error: string };
 
-export interface CommandCliProviderInfo {
-  id: string;
-  label: string;
-  available: boolean;
-  defaultModel?: string;
-  reason?: string;
-}
-
-export interface CommandCliRunInput {
-  cliId: string;
-  model?: string;
-  prompt: string;
-  workspaceRoot?: string;
-  cliSessionId?: string;
-  signal?: AbortSignal;
-  onSessionId?: (sessionId: string) => void;
-  onProgress?: (label: string) => void;
-}
-
-export interface CommandCliRunResult {
-  text: string;
-  cliSessionId?: string | null;
-  usage?: Record<string, unknown>;
-}
-
-export interface CommandCliRunner {
-  listProviders(): CommandCliProviderInfo[];
-  defaultWorkspaceRoot(): string;
-  allowedRoots(): string[];
-  run(input: CommandCliRunInput): Promise<CommandCliRunResult>;
-}
-
 export interface CommandTurnInput {
   session: CommandSession;
   prompt: string;
@@ -62,7 +30,6 @@ export interface CommandTurnInput {
   maxWallMs?: number;
   systemInstructions: string;
   executor: CommandToolExecutor;
-  cliRunner?: CommandCliRunner;
   store: CommandWorkbenchStore;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -89,27 +56,17 @@ const HARD_MAX_STEPS = 32;
 const DEFAULT_MAX_WALL_MS = 15 * 60_000;
 
 export function resolveEnvApiKey(provider: CommandProvider, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (provider === "cli") return undefined;
   if (provider === "anthropic") return env.ANTHROPIC_API_KEY?.trim() || env.SYNREX_COMMAND_API_KEY?.trim() || undefined;
   if (provider === "gemini") return env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || env.SYNREX_COMMAND_API_KEY?.trim() || undefined;
   return env.OPENAI_API_KEY?.trim() || env.SYNREX_COMMAND_API_KEY?.trim() || undefined;
 }
 
-export function envProviderAvailability(env: NodeJS.ProcessEnv = process.env): Record<Exclude<CommandProvider, "cli">, boolean> {
+export function envProviderAvailability(env: NodeJS.ProcessEnv = process.env): Record<CommandProvider, boolean> {
   return {
     openai: Boolean(resolveEnvApiKey("openai", env)),
     anthropic: Boolean(resolveEnvApiKey("anthropic", env)),
     gemini: Boolean(resolveEnvApiKey("gemini", env)),
   };
-}
-
-export function parseCliModelSpec(spec: string): { cliId: string; model?: string } {
-  const trimmed = spec.trim();
-  const idx = trimmed.indexOf(":");
-  if (idx <= 0) return { cliId: trimmed || "codex" };
-  const cliId = trimmed.slice(0, idx).trim() || "codex";
-  const model = trimmed.slice(idx + 1).trim() || undefined;
-  return { cliId, model };
 }
 
 export function validateProviderBaseUrl(provider: CommandProvider, raw?: string): string {
@@ -504,10 +461,6 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("Prompt must not be empty.");
 
-  if (input.session.provider === "cli") {
-    return runLocalCliCommandTurn(input, prompt);
-  }
-
   const baseUrl = validateProviderBaseUrl(input.session.provider, input.session.baseUrl);
   const apiKey = input.apiKey?.trim() || resolveEnvApiKey(input.session.provider);
   if (!apiKey && !(input.session.provider === "openai" && isLoopbackUrl(baseUrl))) {
@@ -627,78 +580,6 @@ export async function runCommandTurn(input: CommandTurnInput): Promise<CommandTu
 
   const latest = input.store.getSession(session.id) ?? session;
   const finalResult: CommandTurnResult = { session: latest, newMessages, steps, stoppedByLimit };
-  input.onEvent?.({ type: "done", result: finalResult });
-  return finalResult;
-}
-
-async function runLocalCliCommandTurn(input: CommandTurnInput, prompt: string): Promise<CommandTurnResult> {
-  if (!input.cliRunner) {
-    throw new Error("Local CLI runner is unavailable on this server instance.");
-  }
-  const { cliId, model } = parseCliModelSpec(input.session.model);
-  const newMessages: CommandMessage[] = [];
-  let session = input.session;
-  const existing = input.store.listMessages(session.id);
-  if (existing.length === 0 && session.title === "New Supervisory Session") {
-    const autoTitle = prompt.replace(/\s+/g, " ").slice(0, 56);
-    session = input.store.updateSession(session.id, { title: autoTitle }) ?? session;
-  }
-
-  const userMessage = input.store.appendMessage({
-    sessionId: session.id,
-    role: "user",
-    content: prompt,
-  });
-  newMessages.push(userMessage);
-  input.onEvent?.({ type: "user_saved", session, message: userMessage });
-
-  if (input.signal?.aborted) throw new Error("Turn cancelled by operator.");
-  input.onEvent?.({ type: "step_started", step: 1, maxSteps: 1 });
-  const toolCallId = `cli_${randomBytes(6).toString("hex")}`;
-  const workspaceRoot = session.workspaceHint?.trim() || input.cliRunner.defaultWorkspaceRoot();
-  input.onEvent?.({
-    type: "tool_started",
-    step: 1,
-    toolCallId,
-    toolName: `${cliId} CLI`,
-    arguments: { workspaceRoot, ...(model ? { model } : {}) },
-  });
-
-  const cliResult = await input.cliRunner.run({
-    cliId,
-    model,
-    prompt,
-    workspaceRoot,
-    cliSessionId: session.cliSessionId,
-    signal: input.signal,
-    onSessionId: (sid) => {
-      session = input.store.updateSession(session.id, { cliSessionId: sid }) ?? session;
-    },
-    onProgress: (label) => {
-      input.onEvent?.({
-        type: "tool_started",
-        step: 1,
-        toolCallId,
-        toolName: `${cliId} · ${label}`,
-        arguments: { workspaceRoot },
-      });
-    },
-  });
-
-  if (cliResult.cliSessionId && cliResult.cliSessionId !== session.cliSessionId) {
-    session = input.store.updateSession(session.id, { cliSessionId: cliResult.cliSessionId }) ?? session;
-  }
-
-  const assistantMessage = input.store.appendMessage({
-    sessionId: session.id,
-    role: "assistant",
-    content: cliResult.text,
-  });
-  newMessages.push(assistantMessage);
-  input.onEvent?.({ type: "assistant_message", message: assistantMessage });
-
-  const latest = input.store.getSession(session.id) ?? session;
-  const finalResult: CommandTurnResult = { session: latest, newMessages, steps: 1, stoppedByLimit: false };
   input.onEvent?.({ type: "done", result: finalResult });
   return finalResult;
 }
