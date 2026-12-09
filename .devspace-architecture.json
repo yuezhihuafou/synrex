@@ -5,6 +5,15 @@
     "acyclic": true,
     "maxDepth": 12,
     "dependencyRules": [
+      { "kind": "forbid_dependency", "from": "src/workflow-console-links.ts", "to": "src/**" },
+      { "kind": "forbid_dependency", "from": "src/workflow-presets.ts", "to": "src/workflow-runtime.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-presets.ts", "to": "src/config*.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/console-router.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/coding-workflow-tools.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/server.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/console-router.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/coding-workflow-tools.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/server.ts" },
       {
         "kind": "forbid_dependency",
         "from": "src/command-sandbox.ts",
@@ -398,6 +407,30 @@
     ]
   },
   "annotations": [
+    {
+      "target": "src/workflow-console-links.ts",
+      "summary": "Leaf module for trusted configured-origin Console URLs and read-only opaque-ID selection.",
+      "contracts": [{ "kind": "note", "text": "Never accept request Host, forwarded headers, credentials or approval parameters as link authority." }],
+      "tags": ["Interface Plane", "security"]
+    },
+    {
+      "target": "src/workflow-presets.ts",
+      "summary": "Thin composition of existing workflow policies, steps and frozen settings; no lifecycle or new state machine.",
+      "contracts": [{ "kind": "note", "text": "Builtins < configured overrides < explicit overrides. Preserve protected gates and isolated worktrees. Legacy calls remain unchanged." }],
+      "tags": ["Orchestration Plane"]
+    },
+    {
+      "target": "src/workflow-dispatch.ts",
+      "summary": "Shared Council dispatch service for Console and MCP with exclusive durable launch intents.",
+      "contracts": [{ "kind": "note", "text": "Verify frozen round/contract, canonical roots and managed Git isolation. Never replay an uncertain launch or fall back to the source checkout." }],
+      "tags": ["Orchestration Plane", "security"]
+    },
+    {
+      "target": "src/delivery/workflow-delivery-context.ts",
+      "summary": "Shared trusted delivery binding and eligibility checks for Console and MCP preview/export.",
+      "contracts": [{ "kind": "note", "text": "Only human_console L2 outcomes bound to the current candidate establish delivery eligibility; historical unproven approvals do not." }],
+      "tags": ["Core Runtime Plane", "security"]
+    },
     {
       "target": "src/command-sandbox.ts",
       "summary": "Execution Fabric leaf: optional fail-closed Linux command sandbox; Node built-ins only.",

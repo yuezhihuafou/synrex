@@ -52,6 +52,26 @@ function makeTempGitRepo(): { dir: string; stateDir: string; cleanup: () => void
   };
 }
 
+test("approval provenance rejects protected gates without mutation, but allows L1, reject and cancel", async t => {
+  const root = mkdtempSync(join(tmpdir(), "approval-provenance-"));
+  const runtime = new WorkflowRuntime({ stateDir: join(root, "state"), policyPort: defaultGuardedCodingPolicy });
+  t.after(async () => { await runtime.close(); rmSync(root, { recursive: true, force: true }); });
+  for (const tier of ["L1", "L2", "L3"] as const) {
+    const run = runtime.startRun({ workspaceRoot: root, goal: "Approval", acceptanceCriteria: ["Owner decision"], policy: "direct",
+      steps: [{ id: "gate", kind: "approval", governanceTier: tier }] });
+    const paused = await runtime.waitForSettled(run.runId);
+    if (tier === "L1") {
+      const approved = runtime.approveRun(run.runId, "approve", "mcp_agent");
+      assert.equal(approved.stepOutcomes.at(-1)?.approval?.actorSource, "mcp_agent");
+    } else {
+      assert.throws(() => runtime.approveRun(run.runId, "approve", "mcp_agent"), { code: "APPROVAL_REQUIRES_HUMAN_CONSOLE" });
+      assert.deepEqual(runtime.getRunStatus(run.runId).run, paused);
+      if (tier === "L2") assert.equal(runtime.approveRun(run.runId, "reject", "mcp_agent").status, "cancelled");
+      else assert.equal(runtime.cancelRun(run.runId).status, "cancelled");
+    }
+  }
+});
+
 test("persistent resource leases enforce capacity atomically, support renew/release, and reap expired crashes", () => {
   const { stateDir, cleanup } = makeTempGitRepo();
   try {
@@ -232,9 +252,12 @@ test("WorkflowRuntime runs guarded-coding with heterogeneous Worker != Critic re
     assert.equal(sentNotifications.at(-1)?.event, "input_required");
 
     // Approve from a different session — must resume at final_cmd without replaying worker!
-    runtime.approveRun(started.runId, "approve", "Looks good", dir);
+    assert.throws(() => runtime.approveRun(started.runId, "approve", "mcp_agent"), { code: "APPROVAL_REQUIRES_HUMAN_CONSOLE" });
+    assert.deepEqual(runtime.getRunStatus(started.runId).run, paused, "Rejected MCP approval must not mutate persisted state");
+    runtime.approveRun(started.runId, "approve", "human_console", "Looks good", dir);
     const finished = await runtime.waitForSettled(started.runId, 10_000);
     assert.equal(finished.status, "completed");
+    assert.equal(finished.stepOutcomes.find(o => o.stepId === "approve_release")?.approval?.actorSource, "human_console");
     assert.equal(workerCalls, 2, "Approved run must NOT replay completed agent steps");
     assert.equal(sentNotifications.at(-1)?.event, "completed");
 
@@ -243,6 +266,14 @@ test("WorkflowRuntime runs guarded-coding with heterogeneous Worker != Critic re
     assert.equal(view.mcpIsError, false);
     assert.equal(view.deliveryCard.critic.status, "passed");
     assert.equal(view.deliveryCard.critic.nitCount, 1);
+    withCodingWorkflowStore(stateDir, store => store.updateRun(started.runId, {
+      stepOutcomes: finished.stepOutcomes.map(({ approval: _approval, ...outcome }) => outcome),
+    }));
+    assert.throws(() => runtime.approveRun(started.runId, "approve", "mcp_agent"), { code: "APPROVAL_REQUIRES_HUMAN_CONSOLE" });
+    const reauthorized = runtime.approveRun(started.runId, "approve", "human_console");
+    assert.equal(reauthorized.status, "completed");
+    assert.ok(reauthorized.stepOutcomes.at(-1)?.approval?.candidateBinding);
+    assert.equal(workerCalls, 2, "Reauthorizing historical delivery must not restart the Worker");
   } finally {
     await runtime.close();
     cleanup();

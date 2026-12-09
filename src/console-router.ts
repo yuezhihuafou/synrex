@@ -24,16 +24,15 @@ import {
   validateProviderBaseUrl,
   type CommandToolExecutor,
 } from "./command-workbench-llm.js";
-import { withCodingWorkflowStore, type ExecutionContract, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
+import { withCodingWorkflowStore, type WorkflowRunPolicy, type WorkflowStepSpec } from "./coding-workflows.js";
 import type { WorkflowRuntime } from "./workflow-runtime.js";
 import type { DesignCouncilRunner } from "./design-council.js";
 import { AccessDeniedError, assertCanonicalAllowedPath, browseAllowedWorkspaces } from "./roots.js";
-import { previewDelivery, exportDeliveryPatch, mergeDelivery, cleanupDeliveryWorktree, type DeliveryContext } from "./delivery/worktree-delivery.js";
-import { hasActiveDurableTaskMarker } from "./workspace-lifecycle.js";
-import { verificationFingerprint } from "./coding-workflows.js";
-import { createLocalAgentClient } from "./local-agent-client.js";
-import { createWorkspaceStoreResult, closeWorkspaceStoreResult } from "./workspace-store.js";
-import { execFileSync } from "node:child_process";
+import { previewDelivery, exportDeliveryPatch, mergeDelivery, cleanupDeliveryWorktree } from "./delivery/worktree-delivery.js";
+import { workflowDeliveryContext } from "./delivery/workflow-delivery-context.js";
+import { dispatchCouncil, freezeCouncilPreset } from "./workflow-dispatch.js";
+import { composePresetRun, resolveWorkflowPreset } from "./workflow-presets.js";
+import { workflowConsoleUrl } from "./workflow-console-links.js";
 
 export interface CommandWorkbenchRuntime {
   executor: CommandToolExecutor;
@@ -765,6 +764,30 @@ export function registerSynrexConsole(
       res.status(400).json({ error: "Workspace root must be inside configured allowedRoots." });
       return;
     }
+    if (body.preset !== undefined || config.workflows?.defaultPreset) {
+      try {
+        const preset = resolveWorkflowPreset(body.preset, config.workflows, {
+          ...body.presetOverrides, ...(body.policy !== undefined ? { policy: body.policy } : {}),
+        })!;
+        if (body.requireApproval === false || body.isolatedWorktree === false) throw Error("Protected approval and isolation cannot be disabled");
+        const source = assertCanonicalAllowedPath(requestedRoot, config.allowedRoots);
+        if (preset.councilMode !== "skip") {
+          if (!options.councilRunner) throw Error("DesignCouncilRunner unavailable");
+          const council = options.councilRunner.startCouncil({ workspaceRoot: source, prompt: goal, participants: preset.participants, mode: preset.councilMode });
+          freezeCouncilPreset(config.stateDir, council.councilId, preset);
+          res.status(201).json({ council, consoleUrl: workflowConsoleUrl(config.publicBaseUrl, council.councilId) });
+          return;
+        }
+        if (!options.openWorkspace) throw Error("Workspace opener unavailable");
+        const composed = composePresetRun(preset, { goal,
+          steps: typeof body.verifyCommand === "string" && body.verifyCommand.trim()
+            ? [{ id: "verify", kind: "verify", command: body.verifyCommand }] : [] });
+        const opened = await options.openWorkspace({ path: source, mode: "worktree" });
+        const run = options.workflowRuntime.startRun({ ...composed, goal, title, acceptanceCriteria: [goal], workspaceId: opened.id, workspaceRoot: opened.root });
+        res.status(201).json({ run, workspaceId: opened.id, isolatedWorktree: true, consoleUrl: workflowConsoleUrl(config.publicBaseUrl, run.runId) });
+      } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Preset start refused" }); }
+      return;
+    }
     const policyRaw = typeof body.policy === "string" ? body.policy : "guarded-coding";
     const policy: WorkflowRunPolicy = (["direct", "guarded-coding", "research-iteration", "custom"].includes(policyRaw)
       ? policyRaw
@@ -898,50 +921,9 @@ export function registerSynrexConsole(
     }
   });
 
-  const deliveryContext = (runId: string): DeliveryContext => {
+  const deliveryContext = (runId: string) => {
     if (!options.workflowRuntime) throw Error("WorkflowRuntime unavailable");
-    const { run, continuity } = options.workflowRuntime.getRunStatus(runId);
-    const row = listWorktreeLifecycle(config.stateDir).find(r => r.workspaceId === run.workspaceId && r.path === run.workspaceRoot);
-    if (!row?.sourceRoot || !config.worktreeRoot) throw Error("Registered isolated workspace required");
-    const fingerprint = verificationFingerprint(run.workspaceRoot, ["."]);
-    if (!fingerprint) throw Error("Verification fingerprint unavailable");
-    return {
-      stateDir: config.stateDir, runId, workspaceId: row.workspaceId,
-      sourceRoot: row.sourceRoot, worktreeRoot: row.path, managedRoot: config.worktreeRoot,
-      allowedRoots: config.allowedRoots, verificationFingerprint: fingerprint,
-      targetRef: execFileSync("git", ["-C", row.sourceRoot, "symbolic-ref", "HEAD"], { encoding: "utf8", timeout: 5000 }).trim(),
-      approved: run.status === "completed" && continuity.status === "satisfied" && run.steps.some(step => step.kind === "approval" && step.governanceTier === "L2"
-        && run.stepOutcomes.some(out => out.stepId === step.id && out.status === "completed")),
-      activityBlockers: async () => {
-        const blockers: string[] = [];
-        const current = options.workflowRuntime!.getRunStatus(runId).run;
-        if (!["completed", "failed", "cancelled"].includes(current.status)) blockers.push("Workflow active or unknown");
-        const detail = await inspectWorktreeLifecycle(config.stateDir, row.workspaceId);
-        if (!detail || detail.leases > 0 || detail.status === "active" || detail.status === "protected") blockers.push("Active lease/workflow or unknown workspace ownership");
-        if (!detail || detail.processScan !== "best_effort" || detail.processes.length) blockers.push("Active process or unknown process state");
-        if (hasActiveDurableTaskMarker(row.path)) blockers.push("Active durable task");
-        try {
-          const agents = await createLocalAgentClient(config).list({ workspaceRoot: row.path, workspaceId: row.workspaceId }, { existingOnly: true });
-          if (agents.isErr() || agents.value.some(a => !["idle", "stopped", "error"].includes(a.status))) blockers.push("Active agent or unknown agent state");
-        } catch { blockers.push("Unknown agent state"); }
-        return blockers;
-      },
-      markCleaned: () => {
-        const store = createWorkspaceStoreResult(config.stateDir).unwrap();
-        try { store.markSessionPruned(row.workspaceId).unwrap(); }
-        finally { closeWorkspaceStoreResult(store).unwrap(); }
-      },
-      claimCleanup: () => {
-        const store = createWorkspaceStoreResult(config.stateDir).unwrap();
-        try {
-          if (!store.claimStaleForGc(row.workspaceId, row.lastUsedAt).unwrap()) throw Error("Workspace changed before cleanup claim");
-        } catch (error) { closeWorkspaceStoreResult(store).unwrap(); throw error; }
-        return () => {
-          try { store.releaseGcClaim(row.workspaceId).unwrap(); }
-          finally { closeWorkspaceStoreResult(store).unwrap(); }
-        };
-      },
-    };
+    return workflowDeliveryContext(config, options.workflowRuntime, runId);
   };
   for (const action of ["preview", "export-patch", "merge", "cleanup"] as const) {
     const handler = async (req: Request, res: Response) => {
@@ -984,7 +966,7 @@ export function registerSynrexConsole(
     const decision = req.body?.decision === "reject" ? "reject" : "approve";
     const note = typeof req.body?.note === "string" ? req.body.note.slice(0, 1_000) : undefined;
     try {
-      res.json({ run: options.workflowRuntime.approveRun(runId, decision, note) });
+      res.json({ run: options.workflowRuntime.approveRun(runId, decision, "human_console", note) });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : "Approval failed" });
     }
@@ -1047,15 +1029,19 @@ export function registerSynrexConsole(
       res.status(400).json({ error: "Workspace root must be inside configured allowedRoots." });
       return;
     }
+    let preset: ReturnType<typeof resolveWorkflowPreset>;
+    try { preset = resolveWorkflowPreset(body.preset, config.workflows, body.presetOverrides); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Invalid preset" }); return; }
     const rawParticipants: string[] = Array.isArray(body.participants)
       ? body.participants.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim().slice(0, 64))
-      : [];
+      : preset?.participants ?? [];
     const participants: string[] = [...new Set(rawParticipants)].slice(0, 4);
     if (participants.length === 0) {
       res.status(400).json({ error: "Select at least one participant CLI." });
       return;
     }
-    const mode = body.mode === "fast" ? "fast" as const : body.mode === "debate" ? "debate" as const : "full" as const;
+    const mode = body.mode === "fast" ? "fast" as const : body.mode === "debate" ? "debate" as const
+      : body.mode === undefined && preset?.councilMode === "fast" ? "fast" as const : "full" as const;
     const chairTarget = typeof body.chairTarget === "string" && body.chairTarget.trim()
       ? body.chairTarget.trim().slice(0, 64)
       : undefined;
@@ -1070,7 +1056,8 @@ export function registerSynrexConsole(
         mode,
         chairTarget,
       });
-      res.status(201).json({ council });
+      if (preset) freezeCouncilPreset(config.stateDir, council.councilId, preset);
+      res.status(201).json({ council, consoleUrl: workflowConsoleUrl(config.publicBaseUrl, council.councilId) });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : "Failed to start design council" });
     }
@@ -1127,165 +1114,13 @@ export function registerSynrexConsole(
       res.status(503).json({ error: "Council or WorkflowRuntime unavailable" });
       return;
     }
-    const council = options.councilRunner.getCouncil(id);
-    if (!council) { res.status(404).json({ error: "Design council not found" }); return; }
-    if (council.status === "dispatched") {
-      res.status(409).json({ error: "Design council has already been dispatched.", dispatchedRunId: council.dispatchedRunId });
-      return;
-    }
-    if (council.status !== "ready" || !council.contract) {
-      res.status(400).json({ error: `Design council is not ready to dispatch (status=${council.status}).` });
-      return;
-    }
-    const body = req.body ?? {};
-    const brainstorm = council.scopeMode === "brainstorm" || !council.workspaceRoot;
-    if (brainstorm && (typeof body.workspaceRoot !== "string" || !body.workspaceRoot.trim())) {
-      res.status(400).json({ error: "Brainstorm councils require selecting an allowed workspaceRoot before dispatch." }); return;
-    }
-    let dispatchRoot: string;
-    try { dispatchRoot = assertCanonicalAllowedPath(brainstorm ? body.workspaceRoot : council.workspaceRoot, config.allowedRoots ?? []); }
-    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "Invalid workspace root" }); return; }
-    const base = council.contract;
-    const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 120) : base.title;
-    const goal = typeof body.goal === "string" && body.goal.trim() ? body.goal.trim().slice(0, 4000) : base.goal;
-    const allowedPaths = Array.isArray(body.allowedPaths)
-      ? body.allowedPaths.filter((p: unknown): p is string => typeof p === "string" && p.trim().length > 0).map((p: string) => p.trim().slice(0, 256)).slice(0, 32)
-      : base.allowedPaths;
-    const maxDiffFiles = typeof body.maxDiffFiles === "number" && Number.isFinite(body.maxDiffFiles)
-      ? Math.max(1, Math.min(200, Math.trunc(body.maxDiffFiles)))
-      : base.maxDiffFiles;
-    const maxDiffLines = typeof body.maxDiffLines === "number" && Number.isFinite(body.maxDiffLines)
-      ? Math.max(10, Math.min(20_000, Math.trunc(body.maxDiffLines)))
-      : base.maxDiffLines;
-    const verifyCommand = typeof body.verifyCommand === "string"
-      ? body.verifyCommand.trim().slice(0, 2000)
-      : (base.verifyCommand ?? "");
-    const workerTarget = typeof body.workerTarget === "string" && body.workerTarget.trim()
-      ? body.workerTarget.trim().slice(0, 64)
-      : (base.recommendedWorker ?? council.participants[0] ?? "");
-    const criticTarget = typeof body.criticTarget === "string"
-      ? body.criticTarget.trim().slice(0, 64)
-      : (base.recommendedCritic ?? "");
-    const acceptanceCriteria = Array.isArray(body.acceptanceCriteria) && body.acceptanceCriteria.length > 0
-      ? body.acceptanceCriteria.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0).map((c: string) => c.trim().slice(0, 1000)).slice(0, 20)
-      : (base.acceptanceCriteria.length > 0 ? base.acceptanceCriteria : [goal]);
-    const allowTestEdits = typeof body.allowTestEdits === "boolean" ? body.allowTestEdits : undefined;
-    const requireApproval = body.requireApproval !== false;
-    const wantWorktree = body.isolatedWorktree !== false;
-
-    if (!workerTarget && !verifyCommand) {
-      res.status(400).json({ error: "Select a worker target or provide a verification command." });
-      return;
-    }
-
-    const steps: WorkflowStepSpec[] = [];
-    if (workerTarget) {
-      steps.push({
-        id: "work",
-        kind: "agent",
-        title: `Run ${workerTarget} worker (Contract ${id.slice(0, 10)})`,
-        target: workerTarget,
-        prompt: goal,
-        writeMode: "workspace_write",
-      });
-    }
-    if (verifyCommand) {
-      steps.push({
-        id: "verify",
-        kind: "verify",
-        title: "Verify checks",
-        command: verifyCommand,
-      });
-    }
-    if (workerTarget && criticTarget && criticTarget !== workerTarget) {
-      steps.push({
-        id: "review",
-        kind: "review",
-        title: `Heterogeneous review (${criticTarget})`,
-        workerTarget,
-        criticTarget,
-      });
-    }
-    if (requireApproval) {
-      steps.push({
-        id: "approval",
-        kind: "approval",
-        title: "Owner approval gate",
-        governanceTier: "L2",
-        approvalReason: `Approve frozen-contract delivery for: ${title}`,
-      });
-    }
-
-    let resolvedRoot = dispatchRoot;
-    let workspaceId: string | undefined;
-    let usedWorktree = false;
-    if (options.openWorkspace) {
-      try {
-        const opened = await options.openWorkspace({
-          path: resolvedRoot,
-          mode: wantWorktree ? "worktree" : "checkout",
-        });
-        workspaceId = opened.id;
-        resolvedRoot = opened.root;
-        usedWorktree = wantWorktree && resolvedRoot !== dispatchRoot;
-      } catch (worktreeErr) {
-        if (wantWorktree) {
-          if (existsSync(path.join(resolvedRoot, ".git"))) {
-            res.status(500).json({ error: `Failed to open isolated Git worktree: ${worktreeErr instanceof Error ? worktreeErr.message : String(worktreeErr)}` });
-            return;
-          }
-          try {
-            const fallback = await options.openWorkspace({ path: resolvedRoot, mode: "checkout" });
-            workspaceId = fallback.id;
-            resolvedRoot = fallback.root;
-          } catch {
-            // Fall back to verified non-Git allowedRoot directly.
-          }
-        }
-      }
-    }
-
-    const mergedContract: ExecutionContract = {
-      ...base,
-      title,
-      goal,
-      allowedPaths,
-      maxDiffFiles,
-      maxDiffLines,
-      ...(verifyCommand ? { verifyCommand } : { verifyCommand: undefined }),
-      acceptanceCriteria,
-      ...(workerTarget ? { recommendedWorker: workerTarget } : {}),
-      ...(criticTarget && criticTarget !== workerTarget ? { recommendedCritic: criticTarget } : { recommendedCritic: undefined }),
-    };
-
+    if (!options.openWorkspace) { res.status(503).json({ error: "Workspace opener unavailable" }); return; }
     try {
-      const run = options.workflowRuntime.startRun({
-        title,
-        goal,
-        workspaceRoot: resolvedRoot,
-        workspaceId,
-        nodeAlias: options.nodeAlias ?? config.node?.alias ?? undefined,
-        acceptanceCriteria,
-        policy: "guarded-coding",
-        steps,
-        guardrails: {
-          ...(criticTarget && criticTarget !== workerTarget ? { criticTarget } : {}),
-          ...(allowedPaths.length > 0 ? { allowedPaths } : {}),
-          maxDiffFiles,
-          maxDiffLines,
-          ...(allowTestEdits !== undefined ? { allowTestEdits } : {}),
-        },
-      });
-      const updatedCouncil = options.councilRunner.markDispatched(id, run.runId, mergedContract);
-      res.status(201).json({
-        run,
-        council: updatedCouncil,
-        workspaceId,
-        workspaceRoot: resolvedRoot,
-        isolatedWorktree: usedWorktree,
-      });
+      const result = await dispatchCouncil({ config, councilRunner: options.councilRunner, runtime: options.workflowRuntime,
+        openWorkspace: options.openWorkspace, councilId: id, options: req.body ?? {} });
+      res.status(201).json(result);
     } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : "Failed to dispatch council run" });
+      res.status(409).json({ error: error instanceof Error ? error.message : "Dispatch refused" });
     }
   });
 

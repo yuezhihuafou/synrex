@@ -1,16 +1,17 @@
-# Synrex Product Charter V2.4
+# Synrex Product Charter — V3.0 Direction
 
-Status: active product direction (updated 2026-12-08). This is the authoritative
-product-intent and scope document for Synrex V2.4. Actual source, pinned release
+Status: active product direction (updated 2026-12-09). This is the authoritative
+product-intent and scope document for the V3.0 direction, building on V2.4 architecture. Wave 1 is a source/test-verified candidate, not a verified remote fleet deployment; package version remains `0.5.0`. Actual source, pinned release
 manifests, and tests establish shipped behavior. See [`docs/ARCHITECTURE_V2.4.md`](ARCHITECTURE_V2.4.md)
 for the concrete V2.4 subsystem and API specification.
 
 ## Identity and mission
 
-**Product name & category:** **Synrex — Personal Agent Execution Runtime**  
-An owner-controlled, model-agnostic, persistent execution runtime connecting
-real personal computing and device environments to any compatible AI host or
-agent.
+**Product name & category:** **Synrex — Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**
+
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
 
 **Mission:** Connect any AI reasoning host (ChatGPT, Claude, Gemini, Codex,
 desktop/CLI clients, or optional BYO-API callers) to a single owner's real
@@ -26,7 +27,7 @@ architecture layers. Execution phases (Phase 0–3) describe workflow sequence.
 | Architecture Plane | Responsibility |
 | --- | --- |
 | Host Plane | External AI hosts (ChatGPT, Claude, Gemini, Codex) own reasoning, steering and human interaction. |
-| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Chat-First Web Console (`/console`), including optional BYO-API interaction. |
+| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Human-in-the-Loop Cockpit (`/console`), retaining optional BYO-API interaction. |
 | Orchestration Plane | Read-only Design Council, execution contracts and replaceable execution policy implementations; Research Harness remains a separate project. |
 | Core Runtime Plane | Durable workflow/task state, execution lifecycle, canonical roots, governance, continuity, evidence and resource leases. |
 | Execution Fabric | Owner-controlled peers, local CLI/ACP executors, shell, systemd durable processes and mounted external tools/devices. |
@@ -104,6 +105,22 @@ by this architecture clarification.
    Reuse standard protocols (MCP, OAuth 2.1, Git worktrees, `systemd`, SQLite,
    unified CLI/ACP executors). Domain pipelines (robotics controllers,
    Research Harness) remain separate projects or mounted MCP servers.
+
+## Vibe Presets and delivery authority
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
 
 ## Governance tiers (policy intent, not kernel sandboxing)
 

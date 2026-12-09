@@ -4,6 +4,15 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { writeDevspaceAuth, writeDevspaceConfig } from "./user-config.js";
+import { devspaceConfigSchema } from "./config-schema.js";
+
+assert.equal(devspaceConfigSchema.parse({ configVersion: 1 }).workflows, undefined);
+assert.deepEqual(devspaceConfigSchema.parse({ configVersion: 1, workflows: {
+  defaultPreset: "vibe-pro", presets: { "vibe-pro": { maxAutoRework: 4 } },
+} }).workflows, { defaultPreset: "vibe-pro", presets: { "vibe-pro": { maxAutoRework: 4 } } });
+for (const overrides of [{ requireApproval: false }, { isolatedWorktree: false }]) {
+  assert.throws(() => devspaceConfigSchema.parse({ configVersion: 1, workflows: { presets: { "vibe-pro": overrides } } }));
+}
 
 const configDir = mkdtempSync(join(tmpdir(), "devspace-config-test-"));
 const env = {

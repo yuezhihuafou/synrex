@@ -19,6 +19,18 @@ import { DesignCouncilRunner } from "./design-council.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
 import { ToolInvoker } from "./tool-invoker.js";
 import * as z from "zod/v4";
+import { execFileSync } from "node:child_process";
+
+function isolatedFixture(source: string, managed: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-C", source, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "fixture");
+  return async () => {
+    const root = path.join(managed, "worker");
+    git("worktree", "add", "--detach", root, "HEAD");
+    return { id: "ws_console_fixture", root };
+  };
+}
 
 test("delivery routes require owner authentication and same origin before resolving a run", async t => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "delivery-http-"));
@@ -50,10 +62,13 @@ test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", asy
     if (blocked) await gate;
     return { status: "completed", responseText: '{"rootCause":"cause","minimalPlan":"plan","allowedPaths":["src/core.ts"]}' };
   } } });
-  const runtime = new WorkflowRuntime({ policyPort: defaultGuardedCodingPolicy, stateDir, commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
+  const runtime = new WorkflowRuntime({ policyPort: defaultGuardedCodingPolicy, stateDir, worktreeRoot: path.join(stateDir, "worktrees"), commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
   const app = express(), origin = "https://console.example.test", ownerToken = "wave1-secret";
-  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, allowedRoots: [root], oauth: { ownerToken }, subagents: { enabled: true, instructions: "on-demand", providers: [] } } as unknown as ServerConfig,
-    { councilRunner, workflowRuntime: runtime, listWorkers: () => [{ id: "codex", enabled: true, available: true }, { id: "claude", enabled: true, available: true }] });
+  const worktreeRoot = path.join(stateDir, "worktrees");
+  await mkdir(worktreeRoot);
+  const openWorkspace = isolatedFixture(root, worktreeRoot);
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, worktreeRoot, allowedRoots: [root], oauth: { ownerToken }, subagents: { enabled: true, instructions: "on-demand", providers: [] } } as unknown as ServerConfig,
+    { councilRunner, workflowRuntime: runtime, openWorkspace, listWorkers: () => [{ id: "codex", enabled: true, available: true }, { id: "claude", enabled: true, available: true }] });
   const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(async () => { release(); await councilRunner.close(); await runtime.close(); handle.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await rm(stateDir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
@@ -75,9 +90,9 @@ test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", asy
   await councilRunner.waitForIdle();
   const id = council.councilId;
   const missing = await post(`/councils/${id}/dispatch`, {});
-  assert.equal(missing.status, 400);
-  assert.equal((await missing.json() as { error: string }).error, "Brainstorm councils require selecting an allowed workspaceRoot before dispatch.");
-  assert.equal((await post(`/councils/${id}/dispatch`, { workspaceRoot: path.join(root, "escape") })).status, 400);
+  assert.equal(missing.status, 409);
+  assert.match((await missing.json() as { error: string }).error, /workspaceRoot/);
+  assert.equal((await post(`/councils/${id}/dispatch`, { workspaceRoot: path.join(root, "escape") })).status, 409);
   assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Refine", expectedRound: 99 })).status, 409);
   assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "" })).status, 400);
   assert.equal((await fetch(`${base}/councils/${id}/followup`, { method: "POST", headers: { ...headers, origin: "https://evil.test" }, body: '{"steeringPrompt":"Refine"}' })).status, 403);
@@ -90,7 +105,7 @@ test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", asy
   const dispatched = await post(`/councils/${id}/dispatch`, { workspaceRoot: root, requireApproval: true });
   assert.equal(dispatched.status, 201);
   const dispatchedBody = await dispatched.json() as { run: { workspaceRoot: string } };
-  assert.equal(dispatchedBody.run.workspaceRoot, root);
+  assert.equal(dispatchedBody.run.workspaceRoot, path.join(worktreeRoot, "worker"));
 });
 
 test("OAuth enrollment Console actions are owner-only, same-origin and bounded", async t => {
@@ -476,9 +491,13 @@ test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch 
   const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-council-"));
   const allowedRoot = path.join(stateDir, "repo");
   await mkdir(allowedRoot, { recursive: true });
+  const worktreeRoot = path.join(stateDir, "worktrees");
+  await mkdir(worktreeRoot);
+  const openWorkspace = isolatedFixture(allowedRoot, worktreeRoot);
   const runtime = new WorkflowRuntime({
     policyPort: defaultGuardedCodingPolicy,
     stateDir,
+    worktreeRoot,
     commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) },
     agentExecutor: { run: async () => ({ status: "completed", responseText: "Implemented cleanly." }) },
   });
@@ -524,11 +543,13 @@ test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch 
   const handle = registerSynrexConsole(app, {
     stateDir,
     publicBaseUrl: origin,
+    worktreeRoot,
     allowedRoots: [allowedRoot],
     oauth: { ownerToken },
     subagents: { enabled: true, instructions: "on-demand", providers: [] },
   } as unknown as ServerConfig, {
     workflowRuntime: runtime,
+    openWorkspace,
     councilRunner,
     nodeAlias: "swy1",
     listWorkers: () => [
@@ -604,11 +625,12 @@ test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch 
   assert.equal(dispatched.council.status, "dispatched");
   assert.equal(dispatched.council.dispatchedRunId, dispatched.run.runId);
 
-  // Duplicate dispatch rejected with 409 Conflict
+  // Duplicate dispatch returns the same worker.
   const dupResp = await fetch(`${base}/councils/${created.council.councilId}/dispatch`, {
     method: "POST",
     headers: { cookie, origin, "content-type": "application/json" },
     body: JSON.stringify({}),
   });
-  assert.equal(dupResp.status, 409);
+  assert.equal(dupResp.status, 201);
+  assert.equal((await dupResp.json() as { run: { runId: string } }).run.runId, dispatched.run.runId);
 });

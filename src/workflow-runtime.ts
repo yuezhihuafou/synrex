@@ -1,10 +1,11 @@
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { ArchitectureModelManager } from "./architecture-model.js";
 import {
   withCodingWorkflowStore,
+  verificationFingerprint,
   type CodingWorkflow,
   type CodingWorkflowStore,
   type ResourceLease,
@@ -24,7 +25,7 @@ import { verificationCommand, verificationScope } from "./goal-continuity-runtim
 import type { WorkflowPolicyPort, CriticVerdict, DeliveryCard, ScopeGuardEvaluation } from "./workflow-policy-port.js";
 import { errorSignature, classifyProviderError, classifyExecutionError, type ExecutionErrorCode } from "./workflow-runtime-utils.js";
 import { mapRunStatusToMcpTask } from "./workflow-task-status.js";
-import { prepareSandboxedCommand, sandboxCommandLine, type CommandSandboxProfile, type CommandSandboxEvidence } from "./command-sandbox.js";
+import { prepareSandboxedCommand, probeCommandSandbox, SandboxUnavailableError, sandboxCommandLine, type CommandSandboxProfile, type CommandSandboxEvidence } from "./command-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -134,8 +135,12 @@ export function isManagedIsolatedWorktree(workspaceRoot: string, worktreeRoot?: 
   const rel = relative(resolvedRoot, resolvedWorkspace);
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
   try {
+    if (realpathSync(workspaceRoot) !== resolvedWorkspace || realpathSync(worktreeRoot) !== resolvedRoot) return false;
     // A Git worktree ALWAYS has a regular `.git` pointer file, never a `.git` directory.
-    return lstatSync(join(resolvedWorkspace, ".git")).isFile();
+    if (!lstatSync(join(resolvedWorkspace, ".git")).isFile()) return false;
+    const git = (...args: string[]) => execFileSync("git", ["-C", resolvedWorkspace, ...args], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return git("rev-parse", "--show-toplevel") === resolvedWorkspace
+      && git("worktree", "list", "--porcelain").split("\n").includes(`worktree ${resolvedWorkspace}`);
   } catch {
     return false;
   }
@@ -189,6 +194,13 @@ export class WorkflowRuntime {
   startRun(input: StartWorkflowRunInput): WorkflowRunRecord {
     if (this.closed) throw new Error("WorkflowRuntime is closed.");
     if (!input.steps.length) throw new Error("Workflow run requires at least one step.");
+    if (input.guardrails?.requireIsolatedWorktree && !isManagedIsolatedWorktree(input.workspaceRoot, this.worktreeRoot)) {
+      throw new Error("Verified managed isolated Git worktree required");
+    }
+    if (input.guardrails?.requireIsolatedWorktree && input.guardrails.sandboxProfile === "bwrap-workspace-write") {
+      const probe = probeCommandSandbox("bwrap-workspace-write");
+      if (!probe.available) throw new SandboxUnavailableError(probe.reason ?? "Strict sandbox unavailable");
+    }
     validateStepSpecs(input.steps);
 
     const policy: WorkflowRunPolicy = input.policy ?? "guarded-coding";
@@ -254,15 +266,27 @@ export class WorkflowRuntime {
     return withCodingWorkflowStore(this.stateDir, (store) => store.listRuns(options));
   }
 
-  approveRun(runId: string, decision: "approve" | "reject", note?: string, workspaceRoot?: string): WorkflowRunRecord {
+  approveRun(runId: string, decision: "approve" | "reject", actorSource: "human_console" | "mcp_agent", note?: string, workspaceRoot?: string): WorkflowRunRecord {
     const updated = withCodingWorkflowStore(this.stateDir, (store) => {
       const run = workspaceRoot ? store.getRun(runId, workspaceRoot) : store.getRunById(runId);
       if (!run) throw new Error(`Workflow run ${runId} was not found.`);
-      if (run.status !== "input_required") {
+      const reauthorize = run.status === "completed" && decision === "approve";
+      if (run.status !== "input_required" && !reauthorize) {
         throw new Error(`Workflow run ${runId} is ${run.status}, not awaiting input_required.`);
       }
       const now = new Date().toISOString();
-      const step = run.steps[run.currentStepIndex];
+      const step = reauthorize ? run.steps.find(s => s.kind === "approval" && s.governanceTier === "L2") : run.steps[run.currentStepIndex];
+      if (reauthorize && !step) throw Error("No L2 delivery gate to reauthorize");
+      const protectedGate = reauthorize || [run.pendingApproval?.tier, step?.kind === "approval" ? (step.governanceTier ?? "L2") : undefined]
+        .some(tier => tier === "L2" || tier === "L3");
+      if (decision === "approve" && protectedGate && actorSource !== "human_console") {
+        throw Object.assign(new Error("APPROVAL_REQUIRES_HUMAN_CONSOLE: approve this protected gate in Console."), {
+          code: "APPROVAL_REQUIRES_HUMAN_CONSOLE",
+        });
+      }
+      const candidateBinding = protectedGate && decision === "approve" ? verificationFingerprint(run.workspaceRoot, ["."]) : undefined;
+      if (reauthorize && !candidateBinding) throw Error("Cannot authorize an unverifiable candidate");
+      const approval = { actorSource, decision, approvedAt: now, gateId: run.pendingApproval?.stepId ?? step?.id ?? "resume", candidateBinding };
       const outcomes = [...run.stepOutcomes];
       if (decision === "reject") {
         if (step) {
@@ -270,6 +294,7 @@ export class WorkflowRuntime {
             stepId: step.id,
             kind: step.kind,
             status: "cancelled",
+            approval,
             attempts: 1,
             summary: note ? `Rejected by operator: ${note}` : "Rejected by operator.",
             startedAt: run.pendingApproval?.requestedAt ?? now,
@@ -287,11 +312,12 @@ export class WorkflowRuntime {
       }
 
       const advanceIndex = step?.kind === "approval" ? run.currentStepIndex + 1 : run.currentStepIndex;
-      if (step?.kind === "approval") {
+      if (step) {
         outcomes.push({
           stepId: step.id,
           kind: "approval",
           status: "completed",
+          approval,
           attempts: 1,
           summary: note ? `Approved by operator: ${note}` : "Approved by operator.",
           startedAt: run.pendingApproval?.requestedAt ?? now,
@@ -299,8 +325,8 @@ export class WorkflowRuntime {
         });
       }
       return this.updateRun(store, run.runId, {
-        status: "working",
-        currentStepIndex: advanceIndex,
+        status: reauthorize ? "completed" : "working",
+        currentStepIndex: reauthorize ? run.currentStepIndex : advanceIndex,
         stepOutcomes: outcomes,
         consecutiveFailures: 0,
         lastErrorSignature: null,
@@ -453,6 +479,11 @@ export class WorkflowRuntime {
       let { run } = state;
       const { workflow } = state;
       if (run.status !== "working") return;
+      if (run.guardrails.requireIsolatedWorktree && !isManagedIsolatedWorktree(run.workspaceRoot, this.worktreeRoot)) {
+        const paused = this.pauseForInput(run, workflow, "Managed Git worktree isolation could not be verified.", "L2");
+        await this.emitNotification(paused, "input_required", paused.pendingApproval?.reason);
+        return;
+      }
 
       // Wall-clock budget check
       const elapsedMs = Date.now() - Date.parse(run.createdAt);

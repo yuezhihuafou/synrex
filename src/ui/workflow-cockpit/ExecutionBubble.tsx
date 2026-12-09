@@ -106,6 +106,8 @@ export function ExecutionBubble({
       )}
 
       <DeliveryActions key={run.runId} run={run} locale={locale} />
+      {run.stepOutcomes.some(o => o.approval?.actorSource === "human_console" && o.approval.decision === "approve") &&
+        <p>{locale === "zh" ? "审批已记录。合并状态以安全交付操作结果为准。" : "Approval recorded. Merge status comes from the delivery operation result."}</p>}
       {run.status === "input_required" && (
         <div className="ck-inline-approve">
           <p><strong>{run.pendingApproval?.tier ?? "L2"}:</strong> {run.pendingApproval?.reason ?? deliveryCard.nextAction}</p>

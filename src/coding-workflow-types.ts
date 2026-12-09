@@ -61,6 +61,7 @@ export interface WorkflowRunBudget {
 }
 
 export interface WorkflowRunGuardrails {
+  requireIsolatedWorktree?: boolean;
   sandboxProfile?: CommandSandboxProfile;
   allowedPaths?: string[];
   maxDiffFiles?: number;
@@ -72,6 +73,13 @@ export interface WorkflowRunGuardrails {
 }
 
 export interface WorkflowStepOutcome {
+  approval?: {
+    actorSource: "human_console" | "mcp_agent";
+    decision: "approve" | "reject";
+    approvedAt: string;
+    gateId: string;
+    candidateBinding?: string;
+  };
   sandboxEvidence?: CommandSandboxEvidence;
   errorCode?: ExecutionErrorCode;
   retryable?: boolean;

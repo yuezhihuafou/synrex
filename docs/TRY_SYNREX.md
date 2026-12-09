@@ -2,6 +2,12 @@
 
 Get Synrex running on a disposable repository in a few minutes. All data, credentials, and execution stay on machines you control.
 
+Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is a source/test-verified candidate, not proof that an installed release or remote fleet includes these paths. Package version remains `0.5.0`.
+
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
+
 ## Prerequisites
 
 - **Linux** (primary supported OS; macOS and Windows work for portable peer setups)
@@ -58,6 +64,35 @@ Remote clients require an HTTPS endpoint with valid TLS:
 1. Open the disposable fixture (`examples/public-demo`) via `open_workspace`.
 2. Ask your AI client to inspect the failing test, apply a patch, re-run the test suite, and call `show_changes` to render the aggregate diff.
 3. Try a longer command (e.g., `sleep 15 && echo done`) to see durable task detachment (`taskId` / `runId`) and open the **Web Console** in your browser to inspect live status and logs independently of the chat window.
+
+## 5. Try Vibe Presets on a disposable repository
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+For example, after opening a disposable workspace on a Wave 1 source build:
+
+```json
+{
+  "workspaceId": "<returned-workspace-id>",
+  "action": "start",
+  "preset": "vibe-pro",
+  "payload": { "goal": "Fix the fixture within its agreed scope and verify the result" }
+}
+```
+
+This starts a read-only Council. Inspect and freeze its contract, then dispatch its returned `councilId`; follow the returned `consoleUrl` for evidence and human delivery actions. The `wfr_...` and `cnc_...` notation in this guide abbreviates real opaque IDs, not literal request values.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
 
 ## Next Steps
 

@@ -13,6 +13,9 @@ test("repository layering rules precisely reject runtime implementation and work
   await mkdir(join(root, "src"), { recursive: true });
   const intent = JSON.parse(await readFile(new URL("../.devspace-architecture.json", import.meta.url), "utf8"));
   const pairs = [
+    ["workflow-dispatch", "console-router"],
+    ["workflow-dispatch", "coding-workflow-tools"],
+    ["workflow-presets", "workflow-runtime"],
     ["workflow-runtime", "guarded-coding"],
     ["goal-continuity", "coding-workflows"],
     ["local-agent-profiles", "config"],

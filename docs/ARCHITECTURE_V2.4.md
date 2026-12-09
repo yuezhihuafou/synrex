@@ -1,15 +1,37 @@
 # Synrex V2.4 Architecture & Context Specification
 
-> **Status:** V2.4 architecture reference; policy-port and plane changes describe this source candidate, not a new production deployment. Fleet details below retain their 2026-12-08 verification context.
+> **Status:** V2.4 architecture reference; policy-port and plane changes describe this source candidate, not a new production deployment. Wave 1 adds source/test-verified V3.0-direction composition, not remote fleet deployment. Package version remains `0.5.0`. Fleet details below are anonymized historical examples with their 2026-12-08 context.
 > **Scope:** Authoritative architectural reference for humans and AI agents (Codex, Antigravity/Gemini, Claude, ChatGPT) working on Synrex.
 
 ---
 
 ## 1. Product Positioning
 
-**Synrex** is a **Single-Owner, Client-Agnostic Personal Agent Execution Runtime (V2.4)**.
+**Synrex** targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**, retaining its single-owner V2.4 runtime architecture.
 
-It unifies two tightly coupled capabilities in a single lightweight Node.js + SQLite (`node:sqlite` / `better-sqlite3` WAL) process with **zero Redis, zero Python daemon, zero Kubernetes, and zero mandatory metered API keys**:
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
+
+### Wave 1: Presets and host-to-Cockpit handoff (source candidate)
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
+
+Source: `src/workflow-presets.ts`, `src/workflow-dispatch.ts`, `src/workflow-console-links.ts`, `src/coding-workflow-tools.ts`, `src/workflow-runtime.ts`. Frozen Council dispatch persists an exclusive intent before launch; uncertain outcomes fail closed instead of launching another Worker.
+
+The underlying runtime unifies two tightly coupled capabilities in a single lightweight Node.js + SQLite (`node:sqlite` / `better-sqlite3` WAL) process with **zero Redis, zero Python daemon, zero Kubernetes, and zero mandatory metered API keys**:
 
 1. **Phase 0 — Blind Read-Only Multi-CLI Design Council (`src/design-council.ts`)**:  
    Lets multiple logged-in subscription CLIs (`codex`, `antigravity`, `claude`) independently inspect a problem in strict `read_only` mode, eliminates self-bias via cryptographic Fisher-Yates anonymization, surfaces explicit **Consensus (`unanimous`) vs Disagreements (`disagreements`)**, supports multi-round human follow-up steering, and freezes a tight `ExecutionContract`.
@@ -26,7 +48,7 @@ architecture layers. Execution phases (Phase 0–3) describe workflow sequence.
 | Architecture Plane | Responsibility |
 | --- | --- |
 | Host Plane | External AI hosts (ChatGPT, Claude, Gemini, Codex) own reasoning, steering and human interaction. |
-| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Chat-First Web Console (`/console`), including optional BYO-API interaction. |
+| Interface Plane | MCP ingress/tool surfaces, HTTP API and the Human-in-the-Loop Cockpit (`/console`), retaining optional BYO-API interaction. |
 | Orchestration Plane | Read-only Design Council, execution contracts and replaceable execution policy implementations; Research Harness remains a separate project. |
 | Core Runtime Plane | Durable workflow/task state, execution lifecycle, canonical roots, governance, continuity, evidence and resource leases. |
 | Execution Fabric | Owner-controlled peers, local CLI/ACP executors, shell, systemd durable processes and mounted external tools/devices. |
@@ -103,7 +125,7 @@ implementation or runtime. These boundaries and acyclicity remain architecture g
 | **Local CLI Drivers** | `src/workflow-agent-executor.ts`, `src/local-agent-antigravity.ts`, `src/local-agent-codex.ts` | Subscription-first execution via `devspace-agentd`. `antigravity` (`agy`) defaults to `Gemini 4 Carbon (Medium)` with `--print-timeout 300s` (`timeoutMs: 315_000`). |
 | **HTTP Console API** | `src/console-router.ts`, `src/console-router.test.ts` | Single-owner HMAC cookie auth + `sameOrigin` CSRF on all mutations. Endpoints: `GET /console/api/workflows/browse`, `GET/POST /councils`, `GET /councils/:id`, `POST /councils/:id/followup` (`202` / `409`), `POST /councils/:id/cancel`, `POST /councils/:id/dispatch` (`201` / `400` brainstorm guard / `409` duplicate / `500` fail-closed if Git worktree creation fails), plus `/runs*` and `/leases`. |
 | **MCP Tool Surface** | `src/coding-workflow-tools.ts`, `src/server.ts` | **Zero new top-level MCP tools**: Design Council (`start`, `status`, `list`, `cancel`, `followup`) is routed under existing `workflow_run(action="council")`. |
-| **Chat-First Web Workspace** | `src/ui/workflow-cockpit.tsx`, `src/ui/console-app.tsx`, `src/ui/console-app.css` | **Zero new top-level tabs**: default tab (`对话工作台 / Workspace`) presents a unified mobile-first chat stream combining directory/brainstorm selection, solo or multi-AI blind discussion, incremental live replies, seamless bottom-input follow-ups, 1-click isolated execution, inline colorized diff preview, and L2 approval. Advanced guardrails/modes stay quietly collapsed behind optional toggles. |
+| **Human-in-the-Loop Cockpit** | `src/ui/workflow-cockpit/`, `src/ui/console-app.tsx`, `src/workflow-console-links.ts` | Trusted deep links select read-only Council/run state. Explicit owner actions govern approval and delivery. Existing discussion views support the engineering ledger and mobile emergency entrypoint; no chat-app expansion. |
 
 ---
 
@@ -139,13 +161,13 @@ by this architecture clarification.
 
 ## 4. Production Fleet Topology & Immutable Release Rules
 
-### Current Node Roles
-- **`swy1` (Coordinator & Primary Coding Host)**: Public HTTPS MCP/OAuth/Console ingress (`https://devspace.yuezhihuafou.dpdns.org/console`), core on `127.0.0.1:7677` behind `synrex-ingress` (`127.0.0.1:7676`) + `cloudflared-devspace.service`. Pinned via `~/.config/systemd/user/devspace.service.d/90-owner-pinned-release.conf`. Enabled local CLI workers: `codex` (default worker/chair) + `antigravity`.
-- **`pc` (RTX 4090 Compute Peer + Independent Owner Instance)**:
-  - `synrex-peer.service`: connected peer to `swy1`, activated via `/home/pc/services/synrex/current`.
+### Anonymized node roles (historical example, not live discovery)
+- **`coordinator-host` (Coordinator & Primary Coding Host)**: Public HTTPS MCP/OAuth/Console ingress (`https://synrex.example.com/console`), core on `127.0.0.1:7677` behind `synrex-ingress` (`127.0.0.1:7676`) + `cloudflared-devspace.service`. Pinned via `~/.config/systemd/user/devspace.service.d/90-owner-pinned-release.conf`. Enabled local CLI workers: `codex` (default worker/chair) + `antigravity`.
+- **`gpu-peer` (GPU Compute Peer + Independent Owner Instance)**:
+  - `synrex-peer.service`: connected peer to `coordinator-host`, activated via `<owner-home>/services/synrex/current`.
   - `synrex-owner.service`: standalone owner instance (`127.0.0.1:8686`), pinned via `~/.config/systemd/user/synrex-owner.service.d/20-pinned-runtime.conf`.
-- **`gateway` (Linux Execution Peer)**: Connected peer to `swy1`, pinned via `~/.config/systemd/user/devspace.service.d/90-pinned-peer-release.conf`.
-- **Optional On-Demand Peers**: Windows peers (`win-laptop`, `gamer`) and Android native node (`oppo-x9-pro-native`, separate Android APK).
+- **`gateway` (Linux Execution Peer)**: Connected peer to `coordinator-host`, pinned via `~/.config/systemd/user/devspace.service.d/90-pinned-peer-release.conf`.
+- **Optional On-Demand Peers**: Windows peers (`windows-peer`) and Android native node (`android-peer`, separate Android APK).
 
 ### Mandatory Immutable Release Packaging Checklist
 Every Linux release directory (`releases/<release-id>/`) **MUST** include:

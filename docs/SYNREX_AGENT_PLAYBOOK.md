@@ -10,26 +10,35 @@ configuration keys, OAuth endpoints, storage files, and service names are
 compatibility interfaces, not a competing brand. Do not change live identities
 without a separately tested, reversible migration.
 
-Product name: **Synrex**. Synrex is the standalone GPT-led coding and remote
-execution platform. **Research Harness is a different project** which may
-use Synrex through its generic tools; it is not a Synrex feature, mode, milestone or
-mandatory dependency. The consolidated Synrex roadmap is
-`docs/SYNREX_PRODUCT_ROADMAP.md`. Ordinary ChatGPT is the primary reasoning host;
-the independently authenticated Synrex Web Console now supports read-only
-Design Councils, governed isolated execution and explicit owner delivery actions
-alongside operational visibility. The original read-only UI0 boundary is a
-historical milestone, not the current source API contract. Mutations require
-owner authentication and same-origin validation; delivery merge additionally
-binds explicit L2 approval to the exact candidate and target SHA. Console is
-not a replacement for the host's reasoning or authorization authority.
+Product name: **Synrex**. Target direction: **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is verified in source/tests only, not a remote fleet deployment. V3.0 is product direction; package version remains `0.5.0`. **Research Harness is a separate project**, never an implicit dependency.
+
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
+
+Source/tests and pinned release receipts establish behavior. Existing Console operations require owner authentication and same-origin validation; merge binds L2 approval to the candidate and target SHA.
 
 ## Equal execution peer architecture (2026-10-14)
 
-All Synrex hosts (swy1, gateway, Windows) are complete execution peers.
+All Synrex hosts (coordinator-host, gateway, Windows) are complete execution peers.
 An optional coordinator owns only shared OAuth ingress, node discovery, project
 and task location indices, and authorization/routing; it must not supervise
 or centralize a peer's local Git, ROS2, shell, simulation or durable tasks.
-swy1 is the primary owner/coding host (including ROS2). gateway is optional
+coordinator-host is the primary owner/coding host (including ROS2). gateway is optional
 compute for local models and simulation; the system must operate while it is
 offline. The legacy `gateway`/`worker` role strings are
 supported aliases of `coordinator`/`peer`. Never switch public ingress
@@ -39,22 +48,24 @@ tool contracts and security protocols match; no forced source equality.
 External memory integrations are optional, never prerequisites for ordinary
 coding or physical robot command authority.
 
-## Live service ownership since 2026-10-19
+## Anonymized service ownership example (historical, since 2026-10-19)
 
-The production public Synrex MCP/OAuth coordinator is on swy1. Its
+Host names, domains and owner-home paths below are public placeholders, not discovery results or literal deployment instructions. Confirm the actual authorized target and configuration before operations.
+
+The production public Synrex MCP/OAuth coordinator is on coordinator-host. Its
 `devspace.service` uses an immutable, pinned release under
-`/home/swy/services/devspace/releases/`. **Determine the currently active
+`<owner-home>/services/devspace/releases/`. **Determine the currently active
 release from `systemctl --user show devspace.service -p ExecStart`** rather
 than trusting a release path printed in older documentation. The production
 config uses
-`DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018`.
+`DEVSPACE_CONFIG_DIR=<owner-home>/.devspace-cutover-20261018`.
 The authoritative directory database is
-`/home/swy/.local/share/devspace-cutover-20261018/devspace.sqlite`.
-Do not replace this production release with the mutable swy1 ROS2 checkout
+`<owner-home>/.local/share/devspace-cutover-20261018/devspace.sqlite`.
+Do not replace this production release with the mutable coordinator-host ROS2 checkout
 or overwrite the state using an obsolete 2026-10-13 gateway copy.
 gateway is a normal peer using a persistent SSH relay; its Cloudflare Tunnel
-must remain disabled while swy1 is public. The disabled old
-`devspace-core.service` and swy1-to-gateway tunnel are not the live ingress.
+must remain disabled while coordinator-host is public. The disabled old
+`devspace-core.service` and coordinator-host-to-gateway tunnel are not the live ingress.
 Use the cutover audit and backups before any future authority transfer.
 The owner-only self-hosting contract is at
 `docs/platform/SINGLE_OWNER_SELF_HOSTED.md`. Existing OAuth client IDs can

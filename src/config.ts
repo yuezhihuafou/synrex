@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { ClusterRole } from "./multinode/topology.js";
-import type { McpConfig, NotificationsConfig, ToolMode } from "./config-schema.js";
+import type { DevspaceConfig, McpConfig, NotificationsConfig, ToolMode } from "./config-schema.js";
 import { expandHomePath } from "./roots.js";
 import type { LoggingConfig } from "./logger.js";
 import type { OAuthConfig } from "./oauth-provider.js";
@@ -10,6 +10,7 @@ import type { SubagentsConfig } from "./local-agent-config.js";
 export type { ToolMode } from "./config-schema.js";
 
 export interface ServerConfig {
+  workflows?: DevspaceConfig["workflows"];
   configDir: string;
   allowCodexMcpClients: boolean;
   host: string;
@@ -98,6 +99,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     allowedRoots: normalizePaths(stored.workspaces.allowedRoots, [process.cwd()]),
     allowedHosts: normalizeAllowedHosts(derivedAllowedHosts),
     publicBaseUrl,
+    workflows: stored.workflows,
     node: stored.node,
     cluster: {
       ...stored.cluster,

@@ -13,6 +13,7 @@ export interface WorkflowStepSpec {
 }
 
 export interface WorkflowStepOutcome {
+  approval?: { actorSource: "human_console" | "mcp_agent"; decision: "approve" | "reject"; candidateBinding?: string };
   stepId: string;
   kind: string;
   status: string;

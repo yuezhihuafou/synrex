@@ -211,6 +211,20 @@ const mcpConfigSchema = z.object({
 }).prefault({});
 
 export const devspaceConfigSchema = z.object({
+  workflows: z.object({
+    defaultPreset: z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]).optional(),
+    presets: z.partialRecord(z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]), z.object({
+      policy: z.enum(["direct", "guarded-coding", "research-iteration", "custom"]).optional(),
+      councilMode: z.enum(["skip", "fast", "full"]).optional(),
+      participants: z.array(z.string().min(1)).length(2).optional(),
+      workerTarget: z.literal("codex").optional(),
+      criticTarget: z.string().min(1).optional(),
+      sandboxProfile: z.enum(["none", "bwrap-workspace-write"]).optional(),
+      maxAutoRework: z.number().int().min(0).max(20).optional(),
+      requireApproval: z.literal(true).optional(),
+      isolatedWorktree: z.literal(true).optional(),
+    }).strict()).optional(),
+  }).strict().optional(),
   $schema: z.string().url().default(DEVSPACE_CONFIG_SCHEMA_URL),
   configVersion: z.literal(DEVSPACE_CONFIG_VERSION),
   server: serverConfigSchema,

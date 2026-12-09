@@ -20,6 +20,12 @@ import { withWorkspaceLifecycleLock } from "./workspace-lifecycle-lock.js";
 import { assessGoal, continuityHint } from "./goal-continuity.js";
 import { conversationScopeIdFromRequestMeta } from "./request-meta.js";
 import { WORKSPACE_APP_URI } from "./tool-surfaces/types.js";
+import type { ServerConfig } from "./config.js";
+import { workflowConsoleUrl } from "./workflow-console-links.js";
+import { dispatchCouncil, freezeCouncilPreset } from "./workflow-dispatch.js";
+import { workflowDeliveryContext } from "./delivery/workflow-delivery-context.js";
+import { previewDelivery, exportDeliveryPatch } from "./delivery/worktree-delivery.js";
+import { resolveWorkflowPreset, composePresetRun } from "./workflow-presets.js";
 
 const workflowId = z.string().regex(/^wf_[a-f0-9]{24}$/);
 const shortText = z.string().trim().min(1).max(4000);
@@ -105,6 +111,7 @@ const openInput = {
 };
 
 export function registerCodingWorkflowTools(input: {
+  config?: ServerConfig;
   server: McpRegistrationTarget;
   workspaces: WorkspaceRegistry;
   stateDir: string;
@@ -117,6 +124,7 @@ export function registerCodingWorkflowTools(input: {
   uiEnabled?: boolean;
 }): void {
   const { server, workspaces, stateDir } = input;
+  const consoleUrl = (id: string) => input.config ? workflowConsoleUrl(input.config.publicBaseUrl, id) : undefined;
   const memory = input.memory ?? new DisabledProjectMemoryPort();
   const uiMeta = input.uiEnabled ? { _meta: {
     ui: { resourceUri: WORKSPACE_APP_URI, visibility: ["model"] },
@@ -361,6 +369,7 @@ export function registerCodingWorkflowTools(input: {
 
   const runIdSchema = z.string().regex(/^wfr_[a-f0-9]{24}$/);
   const stepSpecSchema = z.object({
+    sandboxProfile: z.enum(["none", "bwrap-readonly", "bwrap-workspace-write"]).optional(),
     id: z.string().regex(/^[a-zA-Z0-9._:-]{1,64}$/),
     kind: z.enum(["command", "agent", "verify", "review", "approval"]),
     title: z.string().trim().min(1).max(300).optional(),
@@ -380,13 +389,24 @@ export function registerCodingWorkflowTools(input: {
     timeoutMs: z.number().int().min(1_000).max(24 * 60 * 60_000).optional(),
   });
   const startSpecSchema = z.object({
+    councilId: z.string().regex(/^cnc_[a-f0-9]{24}$/).optional(),
+    expectedRound: z.number().int().positive().optional(),
+    contractDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    preset: z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]).optional(),
+    presetOverrides: z.object({
+      criticTarget: z.string().min(1).optional(),
+      sandboxProfile: z.enum(["none", "bwrap-workspace-write"]).optional(),
+      maxAutoRework: z.number().int().min(0).max(20).optional(),
+      requireApproval: z.literal(true).optional(),
+      isolatedWorktree: z.literal(true).optional(),
+    }).strict().optional(),
     workflowId: workflowId.optional(),
     title: shortText.optional(),
     goal: shortText.optional(),
     acceptanceCriteria: items.optional(),
     constraints: items.optional(),
     policy: z.enum(["direct", "guarded-coding", "research-iteration", "custom"]).optional(),
-    steps: z.array(stepSpecSchema).min(1).max(32),
+    steps: z.array(stepSpecSchema).min(1).max(32).optional(),
     budget: z.object({
       maxWallMs: z.number().int().min(10_000).max(48 * 60 * 60_000).optional(),
       maxReworkRounds: z.number().int().min(0).max(20).optional(),
@@ -394,6 +414,7 @@ export function registerCodingWorkflowTools(input: {
       maxAgentTurns: z.number().int().min(1).max(100).optional(),
     }).optional(),
     guardrails: z.object({
+      sandboxProfile: z.enum(["none", "bwrap-readonly", "bwrap-workspace-write"]).optional(),
       allowedPaths: z.array(z.string().trim().min(1).max(512)).max(64).optional(),
       maxDiffFiles: z.number().int().min(1).max(500).optional(),
       maxDiffLines: z.number().int().min(1).max(50_000).optional(),
@@ -434,7 +455,8 @@ export function registerCodingWorkflowTools(input: {
     description: "Manage detached workflow runs, read-only multi-CLI design councils, and resource leases.",
     inputSchema: {
       workspaceId: z.string(),
-      action: z.enum(["start", "status", "approve", "cancel", "list", "lease", "council"]),
+      action: z.enum(["start", "status", "approve", "cancel", "list", "lease", "council", "council_dispatch", "delivery_preview", "delivery_export_patch"]),
+      preset: z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]).optional(),
       runId: runIdSchema.optional(),
       decision: z.enum(["approve", "reject"]).optional(),
       note: z.string().trim().max(1000).optional(),
@@ -445,6 +467,23 @@ export function registerCodingWorkflowTools(input: {
   }, async (args) => {
     const workspace = await workspaces.getWorkspace(args.workspaceId);
     const payload = args.payload ?? {};
+    if (args.action === "council_dispatch") {
+      if (!input.config || !input.councilRunner || !input.workflowRuntime) throw Error("Dispatch dependencies unavailable");
+      const parsed = z.object({
+        preset: z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]).optional(),
+        presetOverrides: startSpecSchema.shape.presetOverrides,
+        councilId: councilIdSchema,
+        workspaceRoot: z.string().optional(),
+        expectedRound: z.number().int().positive().optional(),
+        contractDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+        requireApproval: z.literal(true).optional(),
+        isolatedWorktree: z.literal(true).optional(),
+      }).strict().parse(payload);
+      const result = await dispatchCouncil({ config: input.config, councilRunner: input.councilRunner,
+        runtime: input.workflowRuntime, councilId: parsed.councilId, options: { ...parsed, preset: args.preset ?? parsed.preset },
+        openWorkspace: async options => { const { workspace: opened } = await workspaces.openWorkspace(options); return { id: opened.id, root: opened.root }; } });
+      return { content: [textBlock(JSON.stringify(result))], structuredContent: result };
+    }
     if (args.action === "council") {
       const councilRunner = input.councilRunner;
       if (!councilRunner) {
@@ -456,7 +495,7 @@ export function registerCodingWorkflowTools(input: {
         const text = councils.length
           ? councils.map((c) => `${c.councilId} [${c.status}] mode=${c.mode} participants=${c.participants.join(",")}: ${c.contract?.title ?? c.prompt.slice(0, 80)}`).join("\n")
           : "No design councils recorded.";
-        return { content: [textBlock(text)], structuredContent: { action: "council", op: "list", councils } };
+        return { content: [textBlock(text)], structuredContent: { action: "council", op: "list", councils: councils.map(c => ({ ...c, consoleUrl: consoleUrl(c.councilId) })) } };
       }
       if (parsed.op === "status") {
         if (!parsed.councilId) throw new Error("council op=status requires councilId.");
@@ -472,35 +511,37 @@ export function registerCodingWorkflowTools(input: {
           ] : []),
           ...(council.error ? [`Error: ${council.error}`] : []),
         ];
-        return { content: [textBlock(lines.join("\n"))], structuredContent: { action: "council", op: "status", council } };
+        return { content: [textBlock(lines.join("\n"))], structuredContent: { action: "council", op: "status", council, consoleUrl: consoleUrl(council.councilId) } };
       }
       if (parsed.op === "cancel") {
         if (!parsed.councilId) throw new Error("council op=cancel requires councilId.");
         const council = councilRunner.cancelCouncil(parsed.councilId);
         return {
           content: [textBlock(`Cancelled design council ${council.councilId} (status=${council.status}).`)],
-          structuredContent: { action: "council", op: "cancel", council },
+          structuredContent: { action: "council", op: "cancel", council, consoleUrl: consoleUrl(council.councilId) },
         };
       }
       if (parsed.op === "followup") {
         if (!parsed.councilId || !parsed.steeringPrompt) throw new Error("council op=followup requires councilId and steeringPrompt.");
         const council = councilRunner.followupCouncil(parsed.councilId, { steeringPrompt: parsed.steeringPrompt, expectedRound: parsed.expectedRound, mode: parsed.mode, chairTarget: parsed.chairTarget });
-        return { content: [textBlock(`Started council round ${council.currentRound}.`)], structuredContent: { action: "council", op: "followup", council } };
+        return { content: [textBlock(`Started council round ${council.currentRound}.`)], structuredContent: { action: "council", op: "followup", council, consoleUrl: consoleUrl(council.councilId) } };
       }
       if (!parsed.prompt) throw new Error("council op=start requires prompt.");
+      const preset = resolveWorkflowPreset(args.preset, input.config?.workflows);
       const council = councilRunner.startCouncil({
         workspaceRoot: parsed.scopeMode === "brainstorm" ? "" : workspace.root,
         scopeMode: parsed.scopeMode,
         locale: parsed.locale,
         nodeAlias: input.nodeAlias,
         prompt: parsed.prompt,
-        participants: parsed.participants ?? ["codex", "antigravity"],
-        mode: parsed.mode ?? "full",
+        participants: parsed.participants ?? preset?.participants ?? ["codex", "antigravity"],
+        mode: parsed.mode ?? (preset?.councilMode === "fast" ? "fast" : "full"),
         chairTarget: parsed.chairTarget,
       });
+      if (preset) freezeCouncilPreset(stateDir, council.councilId, preset);
       return {
         content: [textBlock(`Started read-only Design Council ${council.councilId} (mode=${council.mode}, participants=${council.participants.join(", ")}). Inspect with workflow_run(action="council", payload={op:"status", councilId:"${council.councilId}"}).`)],
-        structuredContent: { action: "council", op: "start", council },
+        structuredContent: { action: "council", op: "start", council, consoleUrl: consoleUrl(council.councilId) },
       };
     }
     if (args.action === "lease") {
@@ -549,24 +590,50 @@ export function registerCodingWorkflowTools(input: {
 
     if (args.action === "start") {
       const parsed = startSpecSchema.parse(payload);
+      if (parsed.councilId) {
+        if (!input.config || !input.councilRunner) throw Error("Frozen Council dispatch dependencies unavailable");
+        const result = await dispatchCouncil({ config: input.config, councilRunner: input.councilRunner, runtime,
+          councilId: parsed.councilId, options: { workspaceRoot: workspace.sourceRoot ?? workspace.root,
+            expectedRound: parsed.expectedRound, contractDigest: parsed.contractDigest,
+            preset: args.preset ?? parsed.preset, presetOverrides: parsed.presetOverrides },
+          openWorkspace: async options => (await workspaces.openWorkspace(options)).workspace });
+        return { content: [textBlock(JSON.stringify(result))], structuredContent: result };
+      }
+      const preset = resolveWorkflowPreset(args.preset ?? parsed.preset, input.config?.workflows, {
+        ...parsed.presetOverrides, ...(parsed.policy ? { policy: parsed.policy } : {}),
+      });
+      if (preset && preset.councilMode !== "skip") {
+        if (!input.councilRunner || !parsed.goal) throw Error("Preset Council requires a goal and CouncilRunner");
+        const council = input.councilRunner.startCouncil({
+          workspaceRoot: workspace.sourceRoot ?? workspace.root, prompt: parsed.goal, participants: preset.participants,
+          mode: preset.councilMode, nodeAlias: input.nodeAlias,
+        });
+        freezeCouncilPreset(stateDir, council.councilId, preset, { steps: parsed.steps, budget: parsed.budget, guardrails: parsed.guardrails });
+        return { content: [textBlock("Started read-only Council; dispatch the frozen contract when ready.")],
+          structuredContent: { council, consoleUrl: consoleUrl(council.councilId) } };
+      }
+      const composed = preset ? composePresetRun(preset, parsed) : undefined;
+      const targetWorkspace = preset ? (await workspaces.openWorkspace({ path: workspace.sourceRoot ?? workspace.root, mode: "worktree" })).workspace : workspace;
+      if (!composed && !parsed.steps) throw Error("Legacy start requires steps");
       const run = runtime.startRun({
         workflowId: parsed.workflowId,
-        workspaceRoot: workspace.root,
-        workspaceId: args.workspaceId,
+        workspaceRoot: targetWorkspace.root,
+        workspaceId: preset ? targetWorkspace.id : args.workspaceId,
         nodeAlias: input.nodeAlias,
         title: parsed.title,
         goal: parsed.goal,
-        acceptanceCriteria: parsed.acceptanceCriteria,
+        acceptanceCriteria: parsed.acceptanceCriteria ?? (preset && parsed.goal ? [parsed.goal] : undefined),
         constraints: parsed.constraints,
         policy: parsed.policy,
-        steps: parsed.steps,
+        steps: parsed.steps ?? [],
         budget: parsed.budget,
         guardrails: parsed.guardrails,
+        ...composed,
       });
       const text = `Started persistent workflow run ${run.runId} (workflow=${run.workflowId}, policy=${run.policy}, status=${run.status}, steps=${run.steps.length}). You may disconnect; inspect anytime via workflow_run(action="status", runId="${run.runId}").`;
       return {
         content: [textBlock(text)],
-        structuredContent: { run, mcpTaskStatus: "working" },
+        structuredContent: { run, workspaceId: run.workspaceId, consoleUrl: consoleUrl(run.runId), mcpTaskStatus: "working" },
       };
     }
 
@@ -584,17 +651,31 @@ export function registerCodingWorkflowTools(input: {
       ].join("\n");
       return {
         content: [textBlock(summaryText)],
-        structuredContent: view as unknown as Record<string, unknown>,
+        structuredContent: { ...view, consoleUrl: consoleUrl(view.run.runId) } as unknown as Record<string, unknown>,
       };
     }
 
     if (args.action === "approve") {
       if (!args.runId) throw new Error("workflow_run action=approve requires runId.");
-      const run = runtime.approveRun(args.runId, args.decision ?? "approve", args.note, workspace.root);
-      return {
-        content: [textBlock(`Run ${run.runId} updated to status=${run.status}: ${run.summary ?? ""}`)],
-        structuredContent: { run },
-      };
+      try {
+        const run = runtime.approveRun(args.runId, args.decision ?? "approve", "mcp_agent", args.note, workspace.root);
+        return {
+          content: [textBlock(`Run ${run.runId} updated to status=${run.status}: ${run.summary ?? ""}`)],
+          structuredContent: { run },
+        };
+      } catch (error) {
+        if ((error as { code?: string }).code !== "APPROVAL_REQUIRES_HUMAN_CONSOLE") throw error;
+        return { isError: true, content: [textBlock(String(error))],
+          structuredContent: { code: "APPROVAL_REQUIRES_HUMAN_CONSOLE", consoleUrl: consoleUrl(args.runId) } };
+      }
+    }
+
+    if (args.action === "delivery_preview" || args.action === "delivery_export_patch") {
+      if (!args.runId || !input.config) throw Error("Delivery requires runId and server configuration");
+      runtime.getRunStatus(args.runId, workspace.root);
+      const context = workflowDeliveryContext(input.config, runtime, args.runId);
+      const result = args.action === "delivery_preview" ? await previewDelivery(context) : await exportDeliveryPatch(context);
+      return { content: [textBlock(JSON.stringify(result))], structuredContent: { ...result, consoleUrl: consoleUrl(args.runId) } };
     }
 
     if (args.action === "cancel") {

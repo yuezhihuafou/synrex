@@ -1032,6 +1032,8 @@ function App() {
   const [auth,setAuth]=useState<boolean|null>(null);
   const [data,setData]=useState<Snapshot|null>(null);
   const [view,setView]=useState<View>("runs");
+  // Retain the site-local selection while the owner login view is mounted.
+  const [workflowSearch] = useState(() => window.location.search);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
   const [clock,setClock]=useState(Date.now());
@@ -1154,7 +1156,7 @@ try{
         {s.sourceHealthBanner(data.sourceHealth.unavailable)}
       </div>}
       {!directView&&error&&<div className="error-banner" role="alert">{error} <button onClick={()=>void refresh(true)}>{s.retry}</button></div>}
-      {view==="runs"?<WorkflowCockpit locale={locale} onOpenNodes={()=>setView("nodes")}/>
+      {view==="runs"?<WorkflowCockpit locale={locale} initialSearch={workflowSearch} onOpenNodes={()=>setView("nodes")}/>
         :view==="enrollment"?<EnrollmentPage locale={locale}/>
         :view==="workspaces"?<Workspaces/>
         :data?<>{view==="overview"&&<Overview d={data} go={setView}/>}

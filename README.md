@@ -2,9 +2,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://github.com/yuezhihuafou/synrex/releases)](https://github.com/yuezhihuafou/synrex/releases)
 
-# Synrex — Personal Multi-Host Execution Mesh & Chat-First Multi-CLI Runtime (V2.4)
+# Synrex — Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit
 
-**Connect any AI to all your machines. One lightweight self-hosted execution runtime (zero Kubernetes, zero Redis) for blind multi-CLI discussions (Codex / Antigravity / Claude), isolated Git worktrees with anti-spiral Reset-and-Retry, durable `systemd` jobs, remote MCP mounts, and a mobile-first Chat Workspace (`/console`).**
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
+
+**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. The package version remains `0.5.0`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
 
 **[Website](https://yuezhihuafou.github.io/synrex/)** · **[V2.4 Architecture](docs/ARCHITECTURE_V2.4.md)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 
@@ -75,11 +79,23 @@ flowchart LR
 - Mount up to 16 local `stdio` or Streamable HTTP MCP servers per execution node (e.g., headless multi-agent `agent-desktop`, databases, internal tools).
 - Synrex routes `mcp_mount` calls to the node that owns the active `workspaceId`, turning your personal mesh into a secure, owner-configured remote MCP gateway.
 
-### 6. Chat-First Multi-CLI Workspace, Blind Design Council & Standalone Web Console
-- **Chat-first zero-API-key Workspace (`/console`)**: pick any discovered Git/ROS2 folder inside `allowedRoots` (or Brainstorm mode), run blind Fisher-Yates anonymized multi-AI discussions (`codex` + `antigravity` + `claude`) with live incremental replies and multi-round follow-ups, then 1-click hand off to an isolated Git worktree with Reset-and-Retry, heterogeneous Critic review, inline diffs, and L2 approval inside one thread.
-- **Optional BYO-API Workbench (`BYO-API` tab)**: open parallel supervisory sessions using your own **OpenAI / OpenAI-compatible (Ollama, vLLM, DeepSeek, OpenRouter), Anthropic Claude, or Google Gemini** API keys wired directly into Synrex's `MultiNodeRouter` and `ToolInvoker`.
-- **Deterministic architecture checks** (`.devspace-architecture.json`): compare observed module dependencies against versioned architecture intent, backed by optional Serena/LSP semantic navigation.
-- **Standalone observability**: inspect live `systemd` task units, node health, contract compatibility, worktree retention, MCP token/throughput telemetry, OAuth enrollment, and causal traces even when no chat session is active.
+### 6. Human-in-the-Loop Cockpit & Custom Vibe Presets
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
+
+The Cockpit retains operational visibility, diffs and delivery evidence across hosts. Existing Council and optional BYO-API views are supporting interfaces.
 
 ---
 

@@ -977,6 +977,7 @@ function registerMcpSurface(
   }, learning);
 
   registerCodingWorkflowTools({
+    config,
     server: registrationTarget,
     workspaces,
     stateDir: config.stateDir,

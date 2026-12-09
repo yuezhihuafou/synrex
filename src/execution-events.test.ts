@@ -107,7 +107,7 @@ test("workflow and council publish only committed metadata, including followup a
   await runtime.waitForSettled(pending.runId);
   const beforeRunFailure = events.length;
   const runFailure = t.mock.method(CodingWorkflowStore.prototype, "updateRun", () => { throw new Error("disk failure"); });
-  assert.throws(() => runtime.approveRun(pending.runId, "approve"), /disk failure/);
+  assert.throws(() => runtime.approveRun(pending.runId, "approve", "human_console"), /disk failure/);
   assert.equal(events.length, beforeRunFailure);
   assert.equal(runtime.getRunStatus(pending.runId).run.status, "input_required");
   runFailure.mock.restore();

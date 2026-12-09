@@ -9,12 +9,15 @@ import { WorkspacePicker } from "./WorkspacePicker.js";
 import { CouncilThread } from "./CouncilThread.js";
 import { ExecutionBubble } from "./ExecutionBubble.js";
 import { Composer } from "./Composer.js";
+import { parseWorkflowConsoleSelection } from "../../workflow-console-links.js";
 export function WorkflowCockpit({
   locale,
   onOpenNodes,
+  initialSearch = window.location.search,
 }: {
   locale: ConsoleLocale;
   onOpenNodes: () => void;
+  initialSearch?: string;
 }) {
   const t = COPY[locale];
   const [config, setConfig] = useState<WorkflowConfig | null>(null);
@@ -24,7 +27,8 @@ export function WorkflowCockpit({
   const [busyAction, setBusyAction] = useState(false);
 
   // Navigation: "" means New Chat composer view; otherwise "cnc_..." or "wfr_..."
-  const [selectedThreadId, setSelectedThreadId] = useState<string>("");
+  const [linkSelection] = useState(() => parseWorkflowConsoleSelection(initialSearch));
+  const [selectedThreadId, setSelectedThreadId] = useState<string>(linkSelection.id ?? "");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [onlyChats, setOnlyChats] = useState(false);
   const [liveCouncil, setLiveCouncil] = useState<CouncilRecord | null>(null);
@@ -51,7 +55,6 @@ export function WorkflowCockpit({
   const [dispatchVerify, setDispatchVerify] = useState("");
   const [dispatchWorker, setDispatchWorker] = useState("");
   const [dispatchCritic, setDispatchCritic] = useState("");
-  const [dispatchRequireApproval, setDispatchRequireApproval] = useState(true);
   const [hydratedKey, setHydratedKey] = useState("");
   const [needBindDir, setNeedBindDir] = useState(false);
 
@@ -128,17 +131,21 @@ export function WorkflowCockpit({
   useCockpitPolling(async (signal) => {
     await loadAll(signal);
     if (signal.aborted) return;
-    if (selectedCouncil?.status === "running") {
-      const { council } = await apiJson<{ council: CouncilRecord }>(
-        `/console/api/workflows/councils/${encodeURIComponent(selectedCouncil.councilId)}`, { signal });
-      if (signal.aborted) return;
-      setLiveCouncil(council);
-      setCouncils(prev => prev.map(c => c.councilId === council.councilId ? council : c));
+    try {
+      if (selectedThreadId.startsWith("cnc_")) {
+        const { council } = await apiJson<{ council: CouncilRecord }>(
+          `/console/api/workflows/councils/${encodeURIComponent(selectedThreadId)}`, { signal });
+        if (signal.aborted) return;
+        setLiveCouncil(council);
+        setCouncils(prev => prev.map(c => c.councilId === council.councilId ? council : c));
+      }
+      if (activeRunId) {
+        const view = await apiJson<WorkflowRunStatusView>(`/console/api/workflows/runs/${encodeURIComponent(activeRunId)}`, { signal });
+        if (!signal.aborted) setRunDetail(view);
+      } else setRunDetail(null);
+    } catch (err) {
+      if (!signal.aborted) { setRunDetail(null); setError(err instanceof Error ? err.message : "Workflow or council not found"); }
     }
-    if (activeRunId) {
-      const view = await apiJson<WorkflowRunStatusView>(`/console/api/workflows/runs/${encodeURIComponent(activeRunId)}`, { signal });
-      if (!signal.aborted) setRunDetail(view);
-    } else setRunDetail(null);
   }, selectedThreadId + ":" + activeRunId);
 
   // Hydrate hidden dispatch options whenever a ready council updates
@@ -196,7 +203,7 @@ export function WorkflowCockpit({
         if (!targetRoot) throw new Error(t.pickDir);
         const worker = participants[0] || enabledWorkers[0]?.id;
         const critic = enabledWorkers.find((w) => w.id !== worker)?.id;
-        const created = await apiJson<{ run: WorkflowRunRecord }>("/console/api/workflows/runs", {
+        const created = await apiJson<{ run?: WorkflowRunRecord; council?: CouncilRecord }>("/console/api/workflows/runs", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -210,6 +217,13 @@ export function WorkflowCockpit({
           }),
         });
         setDraft("");
+        if (created.council) {
+          setLiveCouncil(created.council);
+          setSelectedThreadId(created.council.councilId);
+          await loadAll();
+          return;
+        }
+        if (!created.run) throw new Error("Server did not return a run or council");
         setSelectedThreadId(created.run.runId);
         await loadAll();
         await loadRunDetail(created.run.runId);
@@ -283,7 +297,8 @@ export function WorkflowCockpit({
             workerTarget: dispatchWorker || undefined,
             criticTarget: dispatchCritic && dispatchCritic !== dispatchWorker ? dispatchCritic : "",
             isolatedWorktree: true,
-            requireApproval: dispatchRequireApproval,
+            requireApproval: true,
+            expectedRound: council.currentRound,
           }),
         },
       );
@@ -388,7 +403,7 @@ export function WorkflowCockpit({
         </div>
       )}
 
-      {error && <div className="error-banner" role="alert">{error}</div>}
+      {(error || linkSelection.error) && <div className="error-banner" role="alert">{error || linkSelection.error}</div>}
 
       <div className="chat-layout">
         {/* Left Conversation Sidebar */}
@@ -587,12 +602,12 @@ export function WorkflowCockpit({
                             <label className="cw-field">
                               <span>{t.criticLabel}</span>
                               <select value={dispatchCritic} onChange={(e) => setDispatchCritic(e.target.value)}>
-                                <option value="">{t.criticNone}</option>
+                                <option value="">{locale === "zh" ? "自动选择异构 Critic" : "Automatic heterogeneous Critic"}</option>
                                 {enabledWorkers.filter((w) => w.id !== dispatchWorker).map((w) => <option key={w.id} value={w.id}>{w.id}</option>)}
                               </select>
                             </label>
                             <label className="cw-check cw-field-full">
-                              <input type="checkbox" checked={dispatchRequireApproval} onChange={(e) => setDispatchRequireApproval(e.target.checked)} />
+                              <input type="checkbox" checked disabled />
                               <span>{t.requireApproval}</span>
                             </label>
                           </div>
