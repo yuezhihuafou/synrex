@@ -1,3 +1,4 @@
+import { ignoredDigest, integrityGit } from "./workspace-integrity.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -206,6 +207,9 @@ export class WorkflowRuntime {
     const policy: WorkflowRunPolicy = input.policy ?? "guarded-coding";
     const { budget, guardrails } = this.policyPort.resolvePolicyDefaults(policy, input.budget, input.guardrails);
 
+    const isolated = isManagedIsolatedWorktree(input.workspaceRoot, this.worktreeRoot);
+    const baselineSha = isolated ? integrityGit(input.workspaceRoot, "rev-parse", "HEAD").trim() : undefined;
+    const ignoredSnapshot = isolated ? ignoredDigest(input.workspaceRoot) : undefined;
     const record = withCodingWorkflowStore(this.stateDir, (store) => {
       let workflowId = input.workflowId;
       if (!workflowId) {
@@ -222,6 +226,8 @@ export class WorkflowRuntime {
         workflowId = created.workflowId;
       }
       return store.createRun({
+        baselineSha,
+        ignoredSnapshot,
         workflowId,
         workspaceRoot: input.workspaceRoot,
         workspaceId: input.workspaceId,
@@ -1060,7 +1066,8 @@ export class WorkflowRuntime {
         return { escalated: true, record };
       }
       try {
-        execFileSync("git", ["-C", run.workspaceRoot, "reset", "--hard", "HEAD"], {
+        if (!run.baselineSha || !/^[a-f0-9]{40,64}$/.test(run.baselineSha)) throw new Error("Missing frozen baselineSha");
+        execFileSync("git", ["-C", run.workspaceRoot, "reset", "--hard", run.baselineSha], {
           encoding: "utf8",
           timeout: 5_000,
           stdio: ["ignore", "pipe", "ignore"],
@@ -1070,6 +1077,8 @@ export class WorkflowRuntime {
           timeout: 5_000,
           stdio: ["ignore", "pipe", "ignore"],
         });
+        if (integrityGit(run.workspaceRoot, "rev-parse", "HEAD").trim() !== run.baselineSha) throw new Error("Reset HEAD differs from frozen baselineSha");
+        if (!run.ignoredSnapshot || ignoredDigest(run.workspaceRoot) !== run.ignoredSnapshot) throw new Error("Ignored workspace pollution; retry blocked, manual cleanup required");
         resetPerformed = true;
         const now = new Date().toISOString();
         extraOutcomes.push({
@@ -1077,14 +1086,14 @@ export class WorkflowRuntime {
           kind: "command",
           status: "completed",
           attempts: 1,
-          summary: `Reset isolated worktree to clean HEAD before rework round ${run.reworkRounds + 1} (${antiSpiral.resetReason}).`,
+          summary: `Reset isolated worktree to frozen baselineSha before rework round ${run.reworkRounds + 1} (${antiSpiral.resetReason}).`,
           startedAt: now,
           finishedAt: now,
         });
-        feedback = `${failureDetail}\n[Reset-and-Retry] The isolated worktree was reset to clean HEAD so you do NOT patch on top of a broken/oversized diff. Produce a clean, minimal change strictly within allowedPaths and diff limits.`;
+        feedback = `${failureDetail}\n[Reset-and-Retry] The isolated worktree was reset to frozen baselineSha so you do NOT patch on top of a broken/oversized diff. Produce a clean, minimal change strictly within allowedPaths and diff limits.`;
       } catch (resetErr) {
         const msg = resetErr instanceof Error ? resetErr.message : String(resetErr);
-        const record = this.pauseForInput(run, workflow, `Isolated worktree reset failed: ${msg}`, "L2", criticVerdict, criticTarget, sig, nextFailures);
+        const record = this.pauseForInput(run, workflow, `RESET_FAILURE: Isolated worktree reset failed: ${msg}`, "L2", criticVerdict, criticTarget, sig, nextFailures);
         return { escalated: true, record };
       }
     }

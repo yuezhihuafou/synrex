@@ -1,3 +1,4 @@
+import { contentDigest, ignoredFiles, integrityGit } from "./workspace-integrity.js";
 import type {
   WorkflowPolicyPort,
   RiskLevel,
@@ -23,8 +24,7 @@ export type {
 import { mapRunStatusToMcpTask } from "./workflow-task-status.js";
 export { mapRunStatusToMcpTask } from "./workflow-task-status.js";
 export { errorSignature, classifyProviderError } from "./workflow-runtime-utils.js";
-import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CodingWorkflow,
@@ -133,18 +133,11 @@ export function inspectWorkspaceDiff(
   workspaceRoot: string,
   allowedPaths: readonly string[] = [],
 ): WorkspaceDiffSummary {
-  const git = (...args: string[]): string => {
-    try {
-      return execFileSync("git", ["-C", workspaceRoot, ...args], {
-        encoding: "utf8",
-        timeout: 4_000,
-        maxBuffer: 2 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-    } catch {
-      return "";
-    }
-  };
+  const git = (...args: string[]): string => integrityGit(workspaceRoot, ...args);
+  const ignored = ignoredFiles(workspaceRoot);
+  const binaryFiles: string[] = [];
+  const oversizeFiles: string[] = [];
+  const errors: string[] = [];
 
   const numstat = git("diff", "--numstat", "HEAD").trim();
   const changedSet = new Set<string>();
@@ -155,6 +148,7 @@ export function inspectWorkspaceDiff(
     for (const line of numstat.split("\n")) {
       const parts = line.split("\t");
       if (parts.length < 3) continue;
+      if (parts[0] === "-") binaryFiles.push(parts.slice(2).join("\t"));
       const add = Number.parseInt(parts[0]!, 10);
       const del = Number.parseInt(parts[1]!, 10);
       if (Number.isFinite(add)) addedLines += add;
@@ -164,19 +158,21 @@ export function inspectWorkspaceDiff(
     }
   }
 
-  const untrackedRaw = git("ls-files", "--others", "--exclude-standard").trim();
+  const untrackedRaw = git("ls-files", "-z", "--others", "--exclude-standard");
   const untrackedFiles = untrackedRaw
-    ? untrackedRaw.split("\n").map((item) => item.trim()).filter(Boolean)
+    ? untrackedRaw.split("\0").filter(Boolean)
     : [];
   const untrackedPreviews: string[] = [];
-  for (const file of untrackedFiles) {
+  for (const file of [...untrackedFiles, ...ignored]) {
     changedSet.add(file);
     try {
       const full = join(workspaceRoot, file);
-      const st = statSync(full);
-      if (!st.isFile() || st.size > 128 * 1024) continue;
+      const st = lstatSync(full);
+      if (!st.isFile()) { errors.push(`Unsupported file: ${file}`); continue; }
+      if (st.size > 128 * 1024) oversizeFiles.push(file);
+      if (st.size > 2 * 1024 * 1024) continue;
       const content = readFileSync(full, "utf8");
-      if (content.includes("\u0000")) continue;
+      if (content.includes("\u0000")) { binaryFiles.push(file); continue; }
       const lines = content === "" ? [] : content.replace(/\n$/, "").split("\n");
       addedLines += lines.length;
       if (untrackedPreviews.length < 8) {
@@ -184,7 +180,7 @@ export function inspectWorkspaceDiff(
         untrackedPreviews.push(`diff --git a/${file} b/${file}\nnew file\n--- /dev/null\n+++ b/${file}\n${snippet}`);
       }
     } catch {
-      // Ignore unreadable untracked files.
+      errors.push(`Unreadable file: ${file}`);
     }
   }
 
@@ -198,6 +194,11 @@ export function inspectWorkspaceDiff(
 
   return {
     changedFiles,
+    ignoredFiles: ignored,
+    ignoredDigest: contentDigest(workspaceRoot, ignored),
+    binaryFiles,
+    oversizeFiles,
+    errors,
     untrackedFiles,
     addedLines,
     deletedLines,
@@ -212,9 +213,18 @@ export function evaluateScopeGuardrails(
   workspaceRoot: string,
   guardrails: WorkflowRunGuardrails,
 ): ScopeGuardEvaluation {
-  const diff = inspectWorkspaceDiff(workspaceRoot, guardrails.allowedPaths ?? []);
+  let diff: WorkspaceDiffSummary;
+  try { diff = inspectWorkspaceDiff(workspaceRoot, guardrails.allowedPaths ?? []); }
+  catch (error) {
+    return { ok: false, riskLevel: "high", violations: [`git_diff_unavailable: ${String(error)}`], warnings: [],
+      diff: { changedFiles: [], untrackedFiles: [], addedLines: 0, deletedLines: 0, totalLines: 0, touchedTests: [], outsideAllowlist: [], diffPreview: "" } };
+  }
   const violations: string[] = [];
   const warnings: string[] = [];
+  if (diff.ignoredFiles?.length) violations.push(`Ignored inputs require review: ${diff.ignoredFiles.join(", ")}`);
+  if (diff.binaryFiles?.length) violations.push(`Binary files require review: ${diff.binaryFiles.join(", ")}`);
+  if (diff.oversizeFiles?.length) violations.push(`Oversize files require review: ${diff.oversizeFiles.join(", ")}`);
+  violations.push(...(diff.errors ?? []));
 
   if (diff.outsideAllowlist.length > 0) {
     violations.push(

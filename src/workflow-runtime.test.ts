@@ -1,3 +1,4 @@
+import Database from "better-sqlite3";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -420,9 +421,13 @@ test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope 
       async run(req) {
         isoAttempt += 1;
         if (isoAttempt === 1) {
+          writeFileSync(join(req.workspaceRoot, "app.ts"), "attacker commit\n");
+          execFileSync("git", ["-C", req.workspaceRoot, "add", "app.ts"], { stdio: "ignore" });
+          execFileSync("git", ["-C", req.workspaceRoot, "commit", "-m", "worker moved HEAD"], { stdio: "ignore" });
           writeFileSync(join(req.workspaceRoot, "forbidden.txt"), "bad drift\n");
           return { status: "completed", responseText: "Touched forbidden file." };
         }
+        assert.equal(execFileSync("git", ["-C", req.workspaceRoot, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
         // Assert previous forbidden file was wiped clean before retry!
         assert.equal(existsSync(join(req.workspaceRoot, "forbidden.txt")), false, "Isolated worktree must be reset cleanly before rework");
         assert.match(req.prompt, /Reset-and-Retry/);
@@ -456,8 +461,10 @@ test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope 
       steps: [{ id: "work", kind: "agent", target: "codex", writeMode: "workspace_write" }],
     });
     const isoDone = await isoRuntime.waitForSettled(isoRun.runId, 10_000);
-    assert.equal(isoDone.status, "completed");
+    assert.equal(isoDone.status, "completed", JSON.stringify(isoDone));
     assert.equal(isoAttempt, 2);
+    assert.equal(isoDone.baselineSha, isoRun.baselineSha);
+    assert.ok(isoDone.baselineSha);
     assert.ok(isoDone.stepOutcomes.some((o) => o.stepId.startsWith("reset_round_")));
 
     const mainRun = mainRuntime.startRun({
@@ -477,4 +484,45 @@ test("WorkflowRuntime Reset-and-Retry resets managed isolated worktree on scope 
     await mainRuntime.close();
     cleanup();
   }
+});
+
+for (const mode of ["ignored", "missing-baseline"] as const) test(`Reset fails closed for ${mode}`, async t => {
+  const { dir, stateDir, cleanup } = makeTempGitRepo();
+  t.after(cleanup);
+  writeFileSync(join(dir, ".gitignore"), "ignored/\nnode_modules/\n");
+  execFileSync("git", ["-C", dir, "add", "."], { stdio: "ignore" });
+  execFileSync("git", ["-C", dir, "commit", "-m", "ignore rules"], { stdio: "ignore" });
+  const trees = join(stateDir, "trees");
+  mkdirSync(trees, { recursive: true });
+  const root = join(trees, "worker");
+  execFileSync("git", ["-C", dir, "worktree", "add", "--detach", root, "HEAD"], { stdio: "ignore" });
+  mkdirSync(join(root, "node_modules"));
+  writeFileSync(join(root, "node_modules", "cache"), "keep");
+  let attempts = 0;
+  const runtime = new WorkflowRuntime({ stateDir, worktreeRoot: trees, policyPort: defaultGuardedCodingPolicy,
+    agentExecutor: { async run() {
+      attempts++;
+      writeFileSync(join(root, "forbidden"), "outside scope");
+      if (mode === "ignored") {
+        mkdirSync(join(root, "ignored"));
+        writeFileSync(join(root, "ignored", "payload"), "pollution");
+      }
+      return { status: "completed", responseText: "done" };
+    } } });
+  t.after(() => runtime.close());
+  const run = runtime.startRun({ workspaceRoot: root, goal: "minimal change", acceptanceCriteria: ["safe"],
+    policy: "guarded-coding", guardrails: { allowedPaths: ["app.ts"], enforceArchitecture: false },
+    steps: [{ id: "gate", kind: "approval", governanceTier: "L1" }, { id: "work", kind: "agent", target: "worker" }] });
+  await runtime.waitForSettled(run.runId);
+  if (mode === "missing-baseline") {
+    const db = new Database(join(stateDir, "coding-workflows.sqlite"));
+    db.prepare("update coding_workflow_runs set baseline_sha = null where run_id = ?").run(run.runId);
+    db.close();
+  }
+  runtime.approveRun(run.runId, "approve", "human_console");
+  const end = await runtime.waitForSettled(run.runId);
+  assert.equal(end.status, "input_required");
+  assert.match(end.pendingApproval?.reason ?? "", /RESET_FAILURE/);
+  assert.equal(attempts, 1);
+  assert.ok(existsSync(join(root, "node_modules", "cache")));
 });

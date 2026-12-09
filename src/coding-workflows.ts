@@ -1,3 +1,4 @@
+import { ignoredDigest } from "./workspace-integrity.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -97,6 +98,7 @@ export function verificationFingerprint(root: string, scope: readonly string[]):
   });
   try {
     const hash = createHash("sha256");
+    hash.update(ignoredDigest(root));
     for (const bytes of [git("ls-tree", "-r", "-z", "HEAD", "--", ...paths),
       git("diff", "--binary", "HEAD", "--", ...paths)]) hash.update(bytes);
     const untracked = git("ls-files", "-z", "--others", "--exclude-standard", "--", ...paths)
@@ -178,6 +180,8 @@ function fromResourceLeaseRow(row: ResourceLeaseRow): ResourceLease {
 }
 
 type WorkflowRunRow = {
+  baseline_sha: string | null;
+  ignored_snapshot: string | null;
   run_id: string;
   workflow_id: string;
   workspace_root: string;
@@ -208,6 +212,8 @@ type WorkflowRunRow = {
 function fromWorkflowRunRow(row: WorkflowRunRow): WorkflowRunRecord {
   return {
     runId: row.run_id,
+    ...(row.baseline_sha ? { baselineSha: row.baseline_sha } : {}),
+    ...(row.ignored_snapshot ? { ignoredSnapshot: row.ignored_snapshot } : {}),
     workflowId: row.workflow_id,
     workspaceRoot: row.workspace_root,
     ...(row.workspace_session_id ? { workspaceId: row.workspace_session_id } : {}),
@@ -401,6 +407,10 @@ export class CodingWorkflowStore {
       create index if not exists coding_councils_updated_idx
         on coding_councils(updated_at desc);
     `);
+    const runColumns = this.db.pragma("table_info(coding_workflow_runs)") as Array<{ name: string }>;
+    for (const column of ["baseline_sha", "ignored_snapshot"]) {
+      if (!runColumns.some(c => c.name === column)) this.db.exec(`alter table coding_workflow_runs add column ${column} text`);
+    }
     const councilColumns = new Set((this.db.prepare("PRAGMA table_info(coding_councils)").all() as Array<{ name: string }>).map((c) => c.name));
     for (const [name, definition] of Object.entries({
       scope_mode: "text not null default 'workspace'", phase: "text not null default 'round1'",
@@ -645,6 +655,8 @@ export class CodingWorkflowStore {
   }
 
   createRun(input: {
+    baselineSha?: string;
+    ignoredSnapshot?: string;
     workflowId: string;
     workspaceRoot: string;
     workspaceId?: string;
@@ -661,8 +673,8 @@ export class CodingWorkflowStore {
     this.db.prepare(`insert into coding_workflow_runs
       (run_id, workflow_id, workspace_root, workspace_session_id, node_alias, policy, status,
        current_step_index, steps_json, outcomes_json, budget_json, guardrails_json,
-       rework_rounds, consecutive_failures, created_at, updated_at)
-      values (?, ?, ?, ?, ?, ?, 'working', 0, ?, '[]', ?, ?, 0, 0, ?, ?)`)
+       rework_rounds, consecutive_failures, created_at, updated_at, baseline_sha, ignored_snapshot)
+      values (?, ?, ?, ?, ?, ?, 'working', 0, ?, '[]', ?, ?, 0, 0, ?, ?, ?, ?)`)
       .run(
         runId,
         input.workflowId,
@@ -675,6 +687,8 @@ export class CodingWorkflowStore {
         JSON.stringify(input.guardrails ?? {}),
         now,
         now,
+        input.baselineSha ?? null,
+        input.ignoredSnapshot ?? null,
       );
     return this.getRunById(runId)!;
   }

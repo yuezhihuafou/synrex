@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { councilFingerprint } from "./workspace-integrity.js";
 import { randomInt } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -34,14 +34,9 @@ export interface DesignCouncilRunnerOptions {
   agentExecutor?: AgentExecutorPort;
 }
 
-function gitStatusSnapshot(workspaceRoot: string): string | null {
+function workspaceSnapshot(workspaceRoot: string): string | null {
   try {
-    return execFileSync("git", ["-C", workspaceRoot, "status", "--porcelain"], {
-      encoding: "utf8",
-      timeout: 3_000,
-      maxBuffer: 512 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    return councilFingerprint(workspaceRoot);
   } catch {
     return null;
   }
@@ -431,7 +426,7 @@ export class DesignCouncilRunner {
   private async executeCouncil(record: CouncilRecord, signal: AbortSignal): Promise<void> {
     const cwd = record.scopeMode === "brainstorm" ? join(this.stateDir, "brainstorm-cwd") : record.workspaceRoot;
     if (record.scopeMode === "brainstorm") mkdirSync(cwd, { recursive: true });
-    const gitBefore = record.scopeMode === "workspace" ? gitStatusSnapshot(cwd) : null;
+    const gitBefore = record.scopeMode === "workspace" ? workspaceSnapshot(cwd) : null;
     const previous = record.rounds.at(-1)?.contract;
     const userPrompt = blindText([record.prompt, previous ? `Prior contract summary: ${previous.summary}\nPrior goal: ${previous.goal}` : "", record.steeringPrompt ? `Steering: ${record.steeringPrompt}` : ""].filter(Boolean).join("\n\n"), record.participants);
     const update = (patch: Parameters<import("./coding-workflows.js").CodingWorkflowStore["updateCouncil"]>[1]) =>
@@ -439,6 +434,10 @@ export class DesignCouncilRunner {
         const current = store.getCouncilById(record.councilId);
         if (!signal.aborted && !this.closed && current?.status === "running" && current.currentRound === record.currentRound) this.updateCouncil(store, record.councilId, patch);
       });
+    if (record.scopeMode === "workspace" && gitBefore === null) {
+      update({ status: "failed", error: "COUNCIL_INTEGRITY_UNAVAILABLE", finishedAt: new Date().toISOString() });
+      return;
+    }
     // Bound even executors that fail to honor cancellation; late results cannot mutate this round.
     const run = async (target: string, prompt: string) => {
       const controller = new AbortController();
@@ -535,8 +534,13 @@ export class DesignCouncilRunner {
     contract.recommendedWorker = targets.includes(worker ?? "") ? worker : targets[0];
     const critic = labelMap[contract.recommendedCritic ?? ""] ?? contract.recommendedCritic;
     contract.recommendedCritic = targets.includes(critic ?? "") && critic !== contract.recommendedWorker ? critic : targets.find((p) => p !== contract.recommendedWorker);
-    const gitAfter = record.scopeMode === "workspace" ? gitStatusSnapshot(cwd) : null;
-    if (gitBefore !== null && gitAfter !== null && gitBefore !== gitAfter) contract.disagreements.unshift(record.locale === "zh" ? "警告：只读讨论期间工作区发生变化，请在派发前检查。" : "WARNING: Repository working tree changed during read-only Design Council!");
+    const gitAfter = record.scopeMode === "workspace" ? workspaceSnapshot(cwd) : null;
+    if (record.scopeMode === "workspace" && (gitAfter === null || gitBefore !== gitAfter)) {
+      const error = "COUNCIL_WORKSPACE_CHANGED: read-only workspace integrity check failed";
+      contract.disagreements.unshift(error);
+      update({ status: "failed", proposals, contract, error, finishedAt: new Date().toISOString() });
+      return;
+    }
     update({ status: "ready", proposals, contract, summary: contract.summary, finishedAt: new Date().toISOString() });
   }
 }

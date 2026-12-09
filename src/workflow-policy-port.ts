@@ -10,6 +10,11 @@ import type { GoalContinuity } from "./goal-continuity.js";
 export type RiskLevel = "low" | "medium" | "high";
 
 export interface WorkspaceDiffSummary {
+  ignoredFiles?: string[];
+  ignoredDigest?: string;
+  binaryFiles?: string[];
+  oversizeFiles?: string[];
+  errors?: string[];
   changedFiles: string[];
   untrackedFiles: string[];
   addedLines: number;

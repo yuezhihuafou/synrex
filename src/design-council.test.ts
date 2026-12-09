@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readdir } from "node:fs/promises";
@@ -20,6 +22,10 @@ test("Fisher-Yates shuffles copies and exposes only anonymous proposal fields", 
 
 test("debate persists live progress, keeps critique blind, and follows up atomically in isolated brainstorm cwd", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "council-debate-"));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@test", "commit", "--allow-empty", "-m", "baseline"], { stdio: "ignore" });
   t.after(() => rm(dir, { recursive: true, force: true }));
   let release!: () => void;
   const slow = new Promise<void>((resolve) => { release = resolve; });
@@ -73,6 +79,10 @@ test("debate persists live progress, keeps critique blind, and follows up atomic
 
 test("single survivor skips chair; failed chair falls back; timeouts preserve partial results", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "council-partial-"));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@test", "commit", "--allow-empty", "-m", "baseline"], { stdio: "ignore" });
   t.after(() => rm(dir, { recursive: true, force: true }));
   const calls: AgentExecutionRequest[] = [];
   const runner = new DesignCouncilRunner({ stateDir: dir, roundTimeoutMs: 25, agentExecutor: { async run(req) {
@@ -82,18 +92,18 @@ test("single survivor skips chair; failed chair falls back; timeouts preserve pa
     return { status: "completed", responseText: '{"rootCause":"cause","minimalPlan":"plan"}' };
   } } });
   t.after(() => runner.close());
-  const single = runner.startCouncil({ workspaceRoot: dir, prompt: "Fix", participants: ["ok", "hung"], chairTarget: "hung", mode: "debate" });
+  const single = runner.startCouncil({ workspaceRoot: path.join(dir, "repo"), prompt: "Fix", participants: ["ok", "hung"], chairTarget: "hung", mode: "debate" });
   await runner.waitForIdle();
   assert.equal(calls.length, 2);
   assert.match(runner.getCouncil(single.councilId)?.contract?.summary ?? "", /Only one participant.*skipped/);
-  const multiple = runner.startCouncil({ workspaceRoot: dir, prompt: "Fix", participants: ["ok", "other", "failed"], chairTarget: "failed" });
+  const multiple = runner.startCouncil({ workspaceRoot: path.join(dir, "repo"), prompt: "Fix", participants: ["ok", "other", "failed"], chairTarget: "failed" });
   await runner.waitForIdle();
   assert.equal(calls.at(-1)?.target, "ok");
   assert.equal(runner.getCouncil(multiple.councilId)?.status, "ready");
-  const allFailed = runner.startCouncil({ workspaceRoot: dir, prompt: "Fix", participants: ["failed", "hung"] });
+  const allFailed = runner.startCouncil({ workspaceRoot: path.join(dir, "repo"), prompt: "Fix", participants: ["failed", "hung"] });
   await runner.waitForIdle();
   assert.equal(runner.getCouncil(allFailed.councilId)?.phase, "failed");
-  const cancelled = runner.startCouncil({ workspaceRoot: dir, prompt: "Fix", participants: ["hung"] });
+  const cancelled = runner.startCouncil({ workspaceRoot: path.join(dir, "repo"), prompt: "Fix", participants: ["hung"] });
   runner.cancelCouncil(cancelled.councilId);
   await runner.waitForIdle();
   assert.equal(runner.getCouncil(cancelled.councilId)?.phase, "cancelled");
@@ -102,6 +112,10 @@ test("single survivor skips chair; failed chair falls back; timeouts preserve pa
 
 test("additive council migration preserves V2.2 rows and atomic updates reject stale rounds", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "council-migrate-"));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@test", "commit", "--allow-empty", "-m", "baseline"], { stdio: "ignore" });
   t.after(() => rm(dir, { recursive: true, force: true }));
   const db = new Database(path.join(dir, "coding-workflows.sqlite"));
   db.exec(`CREATE TABLE coding_councils (council_id TEXT PRIMARY KEY, workspace_root TEXT, node_alias TEXT, prompt TEXT, mode TEXT, participants_json TEXT, chair_target TEXT, status TEXT, proposals_json TEXT, contract_json TEXT, dispatched_run_id TEXT, summary TEXT, error TEXT, created_at TEXT, updated_at TEXT, finished_at TEXT);
@@ -134,6 +148,10 @@ test("additive council migration preserves V2.2 rows and atomic updates reject s
 
 test("DesignCouncilRunner runs blind parallel read-only Round 1 and Chair Round 2 synthesis", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "synrex-council-full-"));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@test", "commit", "--allow-empty", "-m", "baseline"], { stdio: "ignore" });
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const calls: AgentExecutionRequest[] = [];
@@ -188,7 +206,7 @@ test("DesignCouncilRunner runs blind parallel read-only Round 1 and Chair Round 
   t.after(() => runner.close());
 
   const started = runner.startCouncil({
-    workspaceRoot: dir,
+    workspaceRoot: path.join(dir, "repo"),
     prompt: "Fix transient 502 retry storm",
     participants: ["codex", "antigravity"],
     mode: "full",
@@ -209,6 +227,10 @@ test("DesignCouncilRunner runs blind parallel read-only Round 1 and Chair Round 
 
 test("DesignCouncilRunner fast mode skips Round 2 and surfaces path disagreements directly", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "synrex-council-fast-"));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@test", "commit", "--allow-empty", "-m", "baseline"], { stdio: "ignore" });
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   let callCount = 0;
@@ -233,7 +255,7 @@ test("DesignCouncilRunner fast mode skips Round 2 and surfaces path disagreement
   t.after(() => runner.close());
 
   const started = runner.startCouncil({
-    workspaceRoot: dir,
+    workspaceRoot: path.join(dir, "repo"),
     prompt: "Refactor helper",
     participants: ["codex", "claude"],
     mode: "fast",
@@ -245,4 +267,25 @@ test("DesignCouncilRunner fast mode skips Round 2 and surfaces path disagreement
   assert.equal(done.status, "ready");
   assert.ok(done.contract?.disagreements.some((d) => d.includes("src/b.ts")));
   assert.deepEqual(done.contract?.allowedPaths, ["src/a.ts", "src/b.ts"]);
+});
+
+for (const initiallyDirty of [false, true]) test(`Council blocks content mutation (already dirty=${initiallyDirty})`, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "council-integrity-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  execFileSync("git", ["init", repo], { stdio: "ignore" });
+  writeFileSync(path.join(repo, "a.txt"), "baseline");
+  execFileSync("git", ["-C", repo, "add", "."], { stdio: "ignore" });
+  execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "base"], { stdio: "ignore" });
+  if (initiallyDirty) writeFileSync(path.join(repo, "a.txt"), "dirty before");
+  const runner = new DesignCouncilRunner({ stateDir: dir, agentExecutor: { async run() {
+    writeFileSync(path.join(repo, "a.txt"), "second mutation");
+    return { status: "completed", responseText: '{"minimalPlan":"check","rootCause":"cause"}' };
+  } } });
+  t.after(() => runner.close());
+  const record = runner.startCouncil({ workspaceRoot: repo, prompt: "inspect", participants: ["worker"], mode: "fast" });
+  await runner.waitForIdle();
+  assert.equal(runner.getCouncil(record.councilId)?.status, "failed");
+  assert.match(runner.getCouncil(record.councilId)?.error ?? "", /COUNCIL_WORKSPACE_CHANGED/);
 });

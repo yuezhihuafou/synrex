@@ -104,6 +104,9 @@ export interface WorkflowStepOutcome {
 }
 
 export interface WorkflowRunRecord {
+  /** Frozen at creation; legacy runs without this cannot reset. */
+  readonly baselineSha?: string;
+  readonly ignoredSnapshot?: string;
   runId: string;
   workflowId: string;
   workspaceRoot: string;
