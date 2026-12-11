@@ -4,6 +4,15 @@ Synrex's version numbers are independent of the upstream DevSpace project.
 Only verified release artifacts, tags and running manifests identify deployed
 versions; a changelog entry alone does not prove that a release was published.
 
+## 0.5.0 — execution runtime and release convergence
+
+- Consolidates durable workflows, verified isolated worktrees, Console
+  delivery controls, configurable presets and bounded execution evidence.
+- Preserves peer compatibility, existing OAuth identity and restart-safe
+  task receipts. Qualifies the portable native package and release lock.
+- Verifies the isolated authenticated release, stable ingress and both
+  supported Console login locales. See [release notes](docs/releases/v0.5.0.md).
+
 ## 0.4.4 — first-use and Windows service reliability candidate (2026-11-18)
 
 - First-run setup now uses a single Enter-confirmed usage choice. Coding
