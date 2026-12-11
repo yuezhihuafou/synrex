@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspectWorkspaceDiff, evaluateScopeGuardrails } from "./guarded-coding.js";
+import { verificationFingerprint } from "./coding-workflows.js";
+
+test("Git failures fail closed; ignored, binary and oversize inputs cannot be low risk", t => {
+  const root = mkdtempSync(join(tmpdir(), "e0-diff-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.throws(() => inspectWorkspaceDiff(root));
+  assert.equal(evaluateScopeGuardrails(root, {}).ok, false);
+  execFileSync("git", ["init", root], { stdio: "ignore" });
+  writeFileSync(join(root, ".gitignore"), "ignored/\nnode_modules/\n");
+  execFileSync("git", ["-C", root, "add", "."], { stdio: "ignore" });
+  execFileSync("git", ["-C", root, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-m", "base"], { stdio: "ignore" });
+  const before = verificationFingerprint(root, ["."]);
+  mkdirSync(join(root, "node_modules"));
+  writeFileSync(join(root, "node_modules", "cache"), "preserve");
+  assert.equal(verificationFingerprint(root, ["."]), before);
+  mkdirSync(join(root, "ignored"));
+  writeFileSync(join(root, "ignored", "payload"), "first");
+  const first = verificationFingerprint(root, ["."]);
+  assert.notEqual(first, before);
+  writeFileSync(join(root, "ignored", "payload"), "second");
+  assert.notEqual(verificationFingerprint(root, ["."]), first);
+  writeFileSync(join(root, "blob.bin"), Buffer.alloc(65536));
+  writeFileSync(join(root, "large.txt"), "x\n".repeat(70000));
+  const result = evaluateScopeGuardrails(root, { maxDiffLines: 10 });
+  assert.equal(result.ok, false);
+  assert.equal(result.riskLevel, "high");
+  assert.ok(result.diff.totalLines >= 70000);
+  assert.deepEqual(result.diff.binaryFiles, ["blob.bin"]);
+  assert.deepEqual(result.diff.oversizeFiles, ["large.txt"]);
+  assert.deepEqual(result.diff.ignoredFiles, ["ignored/payload"]);
+});

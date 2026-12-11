@@ -61,14 +61,21 @@ print(len(jpg),len(result))`;
 });
 
 test("ROS2 adapter uses configured remote peer without requiring local rclpy", async () => {
-  const prior = process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET;
-  process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET = "swy@192.0.2.10";
+  const priorTarget = process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET;
+  const priorContainer = process.env.SYNREX_ROS_SNAPSHOT_CONTAINER;
+  process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET = "operator@192.0.2.10";
+  delete process.env.SYNREX_ROS_SNAPSHOT_CONTAINER;
   try {
+    await assert.rejects(
+      async () => readRosImage("/camera/wrist_camera/depth/image_rect_raw"),
+      /SYNREX_ROS_SNAPSHOT_CONTAINER must be set/,
+    );
+    process.env.SYNREX_ROS_SNAPSHOT_CONTAINER = "ros2_humble_dev";
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
     const result = await readRosImage("/camera/wrist_camera/depth/image_rect_raw", {
       remoteSnapshot: async (topic, target, container) => {
-        assert.equal(target, "swy@192.0.2.10");
-        assert.equal(container, "ur5_ros2_humble_dev");
+        assert.equal(target, "operator@192.0.2.10");
+        assert.equal(container, "ros2_humble_dev");
         assert.equal(topic, "/camera/wrist_camera/depth/image_rect_raw");
         return JSON.stringify({ data: jpeg, mimeType: "image/jpeg", topicFrameId: "depth_optical_frame",
           stampNanoseconds: "1800000000123456789", width: 640, height: 480,
@@ -78,8 +85,10 @@ test("ROS2 adapter uses configured remote peer without requiring local rclpy", a
     assert.match(result.structuredContent.result, /relative pseudocolor, not metric depth/);
     assert.equal(result.structuredContent.media.encoding, "16UC1");
   } finally {
-    if (prior === undefined) delete process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET;
-    else process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET = prior;
+    if (priorTarget === undefined) delete process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET;
+    else process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET = priorTarget;
+    if (priorContainer === undefined) delete process.env.SYNREX_ROS_SNAPSHOT_CONTAINER;
+    else process.env.SYNREX_ROS_SNAPSHOT_CONTAINER = priorContainer;
   }
 });
 

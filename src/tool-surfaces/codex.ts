@@ -2,7 +2,7 @@ import * as z from "zod/v4";
 import { createHash } from "node:crypto";
 import { applyPatch } from "../apply-patch.js";
 import { handleRunLogCommand } from "../compact-runtime/run-log-access.js";
-import { compactPreview } from "../compact-runtime/output-policy.js";
+import { compactPreviewWithMetadata } from "../compact-runtime/output-policy.js";
 import { waitForTaskChange } from "../durable-task-wait.js";
 import type { TaskWaitResult } from "../durable-task-wait.js";
 import { finalBarrierReceipt } from "../task-final-barrier.js";
@@ -199,7 +199,7 @@ function recommendedPollMs(snapshot: Pick<ProcessSnapshot, "running" | "wallTime
   return 60_000;
 }
 
-function processResult(snapshot: ProcessSnapshot): string {
+function processResult(snapshot: ProcessSnapshot): { result: string; outputTruncated: boolean } {
   const isError = Boolean(snapshot.signal) || (!snapshot.running && (snapshot.exitCode ?? 0) !== 0);
   const nextPollMs = recommendedPollMs(snapshot);
   const lines = snapshot.running
@@ -209,14 +209,16 @@ function processResult(snapshot: ProcessSnapshot): string {
     : [snapshot.signal
       ? `run=${snapshot.runId} signal=${snapshot.signal}`
       : `run=${snapshot.runId} exit=${snapshot.exitCode ?? "unknown"}`];
-  const preview = compactPreview(snapshot.output, isError, snapshot.command);
-  if (preview) lines.push(preview);
+  const preview = compactPreviewWithMetadata(snapshot.output, isError, snapshot.command);
+  const outputTruncated = snapshot.outputTruncated || preview.truncated;
+  if (preview.text) lines.push(preview.text);
+  if (outputTruncated) lines.push("output=truncated");
   if (snapshot.logError) {
     lines.push(`log=unavailable; warning=full local log persistence failed: ${snapshot.logError}`);
   } else {
     lines.push(`log=${snapshot.runId}`);
   }
-  return lines.join("\n");
+  return { result: lines.join("\n"), outputTruncated };
 }
 
 function processIsError(snapshot: ProcessSnapshot): boolean {
@@ -226,7 +228,8 @@ function processIsError(snapshot: ProcessSnapshot): boolean {
 function processToolResponse(snapshot: ProcessSnapshot, task?: DurableTaskView) {
   const failed = processIsError(snapshot);
   const classification = failed ? assessFailure({ exitCode: snapshot.exitCode, error: snapshot.output }) : undefined;
-  const result = processResult(snapshot)
+  const formatted = processResult(snapshot);
+  const result = formatted.result
     + (failed ? `\n${FAILURE_CONTINUATION_HINT} ${failureGuidance(classification!)}` : "");
   const isTask = Boolean(snapshot.taskId && snapshot.running);
   const content = [textBlock(result)];
@@ -249,12 +252,11 @@ function processToolResponse(snapshot: ProcessSnapshot, task?: DurableTaskView) 
       wallTimeMs: snapshot.wallTimeMs,
       outputBytes: snapshot.outputBytes,
       outputLines: snapshot.outputLines,
-      outputTruncated: snapshot.outputTruncated,
+      outputTruncated: formatted.outputTruncated,
       ...(terminal && snapshot.exitCode !== undefined ? { exitCode: snapshot.exitCode } : {}),
       ...(classification ? { failure: classification } : {}),
       ...(terminal && snapshot.signal ? { signal: snapshot.signal } : {}),
       ...(snapshot.running && !isTask ? { nextPollMs: recommendedPollMs(snapshot) } : {}),
-      ...(snapshot.outputTruncated ? { outputTruncated: true } : {}),
       ...(snapshot.logError ? { logError: snapshot.logError } : {}),
     },
   };

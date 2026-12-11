@@ -1,5 +1,74 @@
 # Synrex: product boundary and delivery roadmap
 
+## V3.0 direction — Wave 1 source verification, 2026-12-09
+
+**Synrex: Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit.** V3.0 is the target narrative, not a package-version change: `package.json` remains `0.5.0`.
+
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
+
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
+
+| Wave 1 capability | Source/test status | Remote fleet / real client status |
+| --- | --- | --- |
+| Custom preset resolution and protected composition | Implemented; focused preset tests | Not verified deployed |
+| Frozen Council dispatch and isolated single Worker | Implemented; disposable Git and dispatch tests | Not verified deployed |
+| Trusted Console Deep Links and read-only selection | Implemented; link parser/builder tests | Browser/client acceptance remains separate |
+| MCP preview/Patch export and L2/L3 human-only approval | Implemented; MCP/runtime and owner delivery handler tests | Not verified deployed |
+| Command/verify sandbox policy | Implemented; preset/runtime checks | Actual peer bwrap availability is a separate gate |
+
+This is **source/test verification only**, not full remote-cluster deployment, a production release receipt or a measured productivity benchmark. Phase A–C evidence below remains scoped to its original checks, including Codex ephemeral/auto-archive and its live-account limitations. Wave 2 changes public documentation only; it does not commit, push, deploy or upgrade package versions.
+
+Wave 2 recheck: `node --import tsx --test --test-concurrency=1 src/workflow-presets.test.ts src/workflow-dispatch.test.ts src/workflow-console-links.test.ts src/coding-workflow-tools-integration.test.ts src/console-delivery.test.ts src/workflow-runtime.test.ts` passed all six test files. These local checks do not establish browser acceptance or a live cluster rollout.
+
+## V2.4 delivery truth table — Phase A–C source candidate, 2026-12-09
+
+This table separates source availability from deployment. Historical records
+below retain their original dates and do not establish the current live release.
+Phase C work does not commit/push source, modify DB migration schemas, or touch
+production services. Determine any node's actual deployment from its pinned
+service ExecStart and release manifest in a separately authorized operation.
+
+| Capability | Source present | Isolated QA verified | Named node deployed | Real client verified |
+| --- | --- | --- | --- | --- |
+| Phase A: policy port and acyclic graph | Yes, retained | Local architecture/type gates; no new packaged QA claim | Not verified for this candidate | Not verified for this candidate |
+| Phase B: ExecutionEventBus, optional bwrap, scoped cancellation | Yes, retained | Focused local regression; bwrap host availability remains separate | Not verified for this candidate | Not verified for this candidate |
+| Phase C: ephemeral and terminal auto-archive | Yes | Injected RPC tests, including legacy fallback; not live Codex account QA | Not deployed in this task | Not verified |
+| Phase C: delivery preview/Patch/FF/cleanup | Yes | Disposable Git repositories and in-process owner/CSRF handler tests; socket HTTP QA blocked by sandbox EPERM | Not deployed in this task | Not verified |
+| Phase C: split Cockpit, one polling scheduler | Yes | Typecheck and production asset build; browser acceptance remains separate | Not deployed in this task | Not verified |
+| Phase C: owner-guard reason codes and independent health dimensions | Yes | Python fixtures; no live service probe | Not deployed in this task | Not applicable |
+
+Direct merge v1 requires committed candidate changes and a clean source checkout;
+uncommitted tracked/untracked changes can be exported as a durable binary Patch.
+Ignored target files that obstruct candidate writes block merge. Cleanup refuses unknown activity
+and undelivered content; no force deletion, stash, reset, push or deployment is
+part of this delivery API.
+
+Validation environment note: TCP and Unix socket listeners are prohibited here,
+so Console HTTP and daemon socket integration suites cannot run to acceptance.
+Injected RPC and in-process handler checks are narrower evidence. The build uses
+`node --import tsx` for build metadata to avoid the `tsx` CLI's unnecessary IPC
+listener. Local pnpm 11 checks use `--config.verify-deps-before-run=false` against
+already installed dependencies because its automatic install needs a nonwritable
+external package-store database; dependency declarations and lockfiles are unchanged.
+
+## Historical delivery records
+
+The dated records below preserve historical observations and priorities. Host/domain/path identifiers are anonymized placeholders; historical “current” or “live” statements do not establish today’s deployment or override the V3.0 direction above.
+
 **2026-10-27 Subagent delegation follow-up (source candidate):** The compact
 MCP task-level delegation rule and detailed managed Subagent Skill now favor
 bounded independent multi-file work, with explicit session/Context Pack reuse
@@ -23,7 +92,7 @@ diagnostic/runtime last-activity timestamps separately from the snapshot
 refresh. Old `active` workflow checkpoints are history, not evidence of
 an actively executing system process; no background polling service is added.
 
-**2026-10-27 Git/worktree reconciliation:** The inspected, immutable swy1
+**2026-10-27 Git/worktree reconciliation:** The inspected, immutable coordinator-host
 production source remains `126a63c` until an explicitly verified release
 switch. The regression and retention record is
 `docs/platform/WORKTREE_REGRESSION_RECONCILIATION_20261027.md`. A new
@@ -45,13 +114,15 @@ remote refs, pinned release manifests, and live tests rather than assumed.
 continuity and Tunnel/port ownership form one engineering effort. Consult
 `docs/platform/SYNREX_P0_CONTINUITY_INTEGRATION.md` for the measured baseline,
 read-only inventory tools, release-lock source and isolated ingress prototype.
-The stable proxy has been deployed on swy1; Core listens privately on :7677,
+The stable proxy has been deployed on coordinator-host; Core listens privately on :7677,
 with the stable owner ingress on :7676. The promotion implementation also
 requires exact remote main + active production ancestry and immutable build
 verification. Git publication, candidate verification and production activation
 are separate observable states, not one implied action.
 
 ## Product identity
+
+Historical positioning below is retained for provenance; the V3.0 direction above supersedes its host preference.
 
 **Synrex is a standalone GPT-led remote coding and execution platform.** It exposes
 workspace-aware code tools, durable commands, workflow state, project memory,
@@ -66,6 +137,8 @@ paper generation belong to Research Harness or their respective research
 repositories, never to the Synrex core roadmap.
 
 ## Interaction surfaces
+
+Historical surface plan; the current host-first/Cockpit boundary is defined above.
 
 1. **GPT conversation:** primary place to ask for and supervise coding, editing,
    testing, debugging, and recovery. Synrex provides tools, not replacement
@@ -110,7 +183,7 @@ updated until those gates pass.
 - Reconcile the currently dirty checkout and pinned production release without
   deleting existing user work, commit or otherwise freeze an auditable source
   baseline, and attach source/build/test identities to each release.
-- Remove contradictory live-deploy instructions; keep the swy1 single-owner
+- Remove contradictory live-deploy instructions; keep the coordinator-host single-owner
   OAuth service, existing SQLite state, backup and rollback procedures.
 - Keep Research Harness out of Synrex's feature inventory and instructions.
 
@@ -129,7 +202,7 @@ updated until those gates pass.
 
 Pages, in MVP order:
 
-1. **Overview:** swy1, gateway, optional Windows reachability, service/backup
+1. **Overview:** coordinator-host, gateway, optional Windows reachability, service/backup
    health, current/failed tasks, last meaningful incidents.
 2. **Workflows & tasks:** saved objectives, acceptance criteria, checkpoints,
    pending commands, run IDs, terminal status, bounded logs and next action.
@@ -156,11 +229,11 @@ do not and cannot wake an ordinary GPT model turn.
 UI0 acceptance: inspect a live/finished command and its log, restore a saved
 workflow's next steps after service restart, distinguish a completed MCP call
 from an in-flight/early-closed request, and show a node going offline without
-affecting swy1's main work.
+affecting coordinator-host's main work.
 
 ### R2. Multi-host resilience
 
-- Preserve swy1 as service owner and default development host.
+- Preserve coordinator-host as service owner and default development host.
 - Treat gateway as optional GPU/compute peer; Windows is optional.
 - Validate capability-contract compatibility rather than matching source
   hashes, task receipt reconciliation after reconnect and safe sticky routing.
@@ -214,7 +287,7 @@ deployment. **Work and Research Harness remain outside the product.**
 | Durable shell | Commands, run logs, task IDs, cancellation and notification implementation exist | Fault-injection and non-idempotent retry safety |
 | Workflow recovery | SQLite checkpoints, CAS revisions and idempotent create exist | Real new-chat coding continuation |
 | Diagnostics | Owner-only rotating 2 MiB timeline and read-only CLI are in production | Diagnose the next actual stuck conversation |
-| swy1 | Dedicated single-owner ingress, health timer and verified backup timer are active | Stable source-to-binary release identity |
+| coordinator-host | Dedicated single-owner ingress, health timer and verified backup timer are active | Stable source-to-binary release identity |
 | gateway | Compute peer, currently connected with smaller tool-contract surface | Restart/reconnect and duration/RTT comparison |
 | Windows | Registered optional peer, currently offline | Optional WSL/Windows rejoin and native-path smoke test |
 | Learning | Execution episodes are persisted, but useful promoted candidates are not established | Verified extraction and recall benchmark |
@@ -227,7 +300,7 @@ deployment. **Work and Research Harness remain outside the product.**
    ordinary ChatGPT conversation     Synrex Web Console
            coding authority          owner management/read-only first
                     \               /
-                  swy1 Synrex Core
+                  coordinator-host Synrex Core
            MCP/OAuth | Console auth
            workspace | SQLite state
            durable runners | diagnostics
@@ -238,7 +311,7 @@ deployment. **Work and Research Harness remain outside the product.**
           gateway GPU   Windows optional
 ```
 
-The execution owner remains the relevant peer. Neither Web Console nor swy1
+The execution owner remains the relevant peer. Neither Web Console nor coordinator-host
 coordinator should duplicate that node's filesystem, Git or durable process
 state. Do not infer global workflow equivalence from identical checkout paths
 on different nodes.
@@ -293,7 +366,7 @@ on different nodes.
   backoff advice; after one minute a read-only run-log metadata probe
   activates diagnosis/checkpoint rather than unsafe command replay.
   See `docs/decisions/20261020-completion-mailbox-isolated-experiment.md`.
-  Its activation must be confirmed from the actual pinned swy1 service,
+  Its activation must be confirmed from the actual pinned coordinator-host service,
   not inferred from an isolated QA instance. Cross-peer push and host
   auto-resume are not claimed.
 
@@ -343,7 +416,7 @@ on different nodes.
 
 **M2: two-Linux-node resilience**
 
-- Keep swy1 independent of gateway; capability negotiation happens per tool
+- Keep coordinator-host independent of gateway; capability negotiation happens per tool
   contract, not per mutable source hash.
 - Verify sticky route, journal reconciliation, orphaned completion receipts,
   peer disconnect and rejoin, task owner liveness and no accidental robot
@@ -420,7 +493,7 @@ milestone blocks ordinary GPT + Synrex coding today.
 ### UI0 delivery evidence (2026-10-20)
 
 The independent Console entrypoint is now implemented and deployed at
-`https://devspace.yuezhihuafou.dpdns.org/console` using the pinned release
+`https://synrex.example.com/console` using the pinned release
 `20261020-rev-console-ui0-v1`. Its same-origin, owner-authenticated read-only
 snapshot contains service, nodes, workflow checkpoints, recent task *route
 indices*, bounded diagnostic events, and learning counters. It neither executes
@@ -473,7 +546,7 @@ Full rollout evidence and precise limitations:
 
 This earlier roadmap contains historical candidate/release observations.
 The `20261021-synrex-reliability-v3` (manifest source `d9b576b`)
-preceded the now-live **swy1** immutable
+preceded the now-live **coordinator-host** immutable
 `20261021-synrex-v1-progress-3974a10` (source `3974a10`).
 gateway remains a compatible `reliability-v3` execution peer. Actual
 rollout acceptance and known limitations are recorded in
@@ -483,7 +556,7 @@ remaining V1.0 engineering tasks and evidence are tracked in
 Successful rollout and component tests are **not** proof of faster
 full-task GPT results against the old Dev baseline.
 
-The subsequent verified swy1 owner fix
+The subsequent verified coordinator-host owner fix
 `20261021-synrex-v1-progress-legacy-v2-020ec03` (source `020ec03`)
 also excludes historical incomplete task dispatches from LearningStore
 verified evidence and the Console's reported success count, without

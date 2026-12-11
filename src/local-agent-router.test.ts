@@ -36,3 +36,12 @@ test("bounded read-only classifier is conservative", () => {
   assert.equal(isBoundedReadOnlyTask("Refactor src/config.ts and update tests."), false);
   assert.equal(isBoundedReadOnlyTask("Debug a production performance regression."), false);
 });
+
+test("Chinese read-only briefs use the local operator without misrouting mixed mutations", () => {
+  assert.equal(isBoundedReadOnlyTask("查看 package.json 的 name 字段，不修改文件。"), true);
+  assert.equal(isBoundedReadOnlyTask("读取 src/config.ts 并解释一个常量。"), true);
+  assert.equal(routeAutoAgent("查看 package.json 的 name 字段，不修改文件。", catalog).target, "local-operator");
+  assert.equal(isBoundedReadOnlyTask("查看 package.json 并修复依赖。"), false);
+  assert.equal(isBoundedReadOnlyTask("Read src/config.ts and 更新默认值。"), false);
+  assert.equal(isBoundedReadOnlyTask("检查生产服务的安全问题，不修改文件。"), false);
+});

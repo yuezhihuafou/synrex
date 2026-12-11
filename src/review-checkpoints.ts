@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { git, getGitEligibility, safeWorkspaceRefSegment } from "./git.js";
 
 export type ReviewSince = "last_shown" | "workspace_open";
@@ -28,7 +28,7 @@ export interface ReviewChangesResult {
 }
 
 export type ReviewAvailability =
-  | { available: true }
+  | { available: true; note?: string }
   | { available: false; reason: string };
 
 interface WorkspaceReviewState {
@@ -39,6 +39,7 @@ interface WorkspaceReviewState {
   openRefAvailable: boolean;
   baselineRefAvailable: boolean;
   diagnostic?: string;
+  scopeNote?: string;
 }
 
 export interface ReviewCheckpointManager {
@@ -57,15 +58,15 @@ export interface ReviewCheckpointManager {
 }
 
 const REVIEW_REF_PREFIX = "refs/devspace/review";
+const EXCLUDED_REPOSITORIES_TRAILER = "Synrex-Excluded-Unborn-Repositories: ";
 
 export async function deleteWorkspaceReviewRefs(root: string, workspaceId: string): Promise<void> {
   const eligibility = await getGitEligibility(root);
   if (!eligibility.ok || !eligibility.gitRoot) return;
-  const refs = reviewRefs(workspaceId);
-  await Promise.all([
-    git(eligibility.gitRoot, ["update-ref", "-d", refs.openRef]).catch(() => undefined),
-    git(eligibility.gitRoot, ["update-ref", "-d", refs.baselineRef]).catch(() => undefined),
-  ]);
+  const prefix = `${REVIEW_REF_PREFIX}/${safeWorkspaceRefSegment(workspaceId)}/`;
+  const refs = (await git(eligibility.gitRoot, ["for-each-ref", "--format=%(refname)", prefix])).stdout.trim();
+  await Promise.all(refs.split("\n").filter((ref) => ref.startsWith(prefix))
+    .map((ref) => git(eligibility.gitRoot!, ["update-ref", "-d", ref])));
 }
 
 export function createReviewCheckpointManager(): ReviewCheckpointManager {
@@ -129,12 +130,18 @@ export function createReviewCheckpointManager(): ReviewCheckpointManager {
 
       const baselineRef = effectiveSince === "workspace_open" ? state.openRef : state.baselineRef;
       const baseline = (await git(state.gitRoot, ["rev-parse", "--verify", `${baselineRef}^{commit}`])).stdout.trim();
-      const current = await createWorkingTreeSnapshot(state.gitRoot, baseline);
-      const review = await readReviewBetween(state.gitRoot, baseline, current);
+      const snapshot = await createWorkingTreeSnapshot(state.gitRoot, baseline, root);
+      const current = snapshot.commit;
+      const review = await readReviewBetween(state.gitRoot, baseline, current, root);
+      state.scopeNote = snapshotScopeNote(snapshot.excludedRepositories);
 
       if (markReviewed) {
         await git(state.gitRoot, ["update-ref", state.baselineRef, current]);
         state.baselineRefAvailable = true;
+      } else {
+        // Keep returned snapshots reachable even when validation prevents
+        // advancing the accepted baseline. Retention removes this namespace.
+        await git(state.gitRoot, ["update-ref", retainedReviewRef(workspaceId, current), current]);
       }
 
       const fallbackNote = usedWorkspaceOpenFallback
@@ -146,7 +153,7 @@ export function createReviewCheckpointManager(): ReviewCheckpointManager {
           review.summary.files === 0
             ? `No changes since ${effectiveSince === "workspace_open" ? "workspace open" : "last shown changes"}.`
             : formatChangedFiles(review.summary)
-        }${fallbackNote}`,
+        }${fallbackNote}${state.scopeNote ? ` ${state.scopeNote}` : ""}`,
         ...review,
       };
     },
@@ -171,22 +178,22 @@ export function createReviewCheckpointManager(): ReviewCheckpointManager {
       ]);
       if (
         !openCommit
-        || !baselineCommit
         || !reviewCommit
         || reviewCommit === openCommit
       ) {
         throw new Error(`Unknown review reference for workspace ${workspaceId}: ${reviewRef}`);
       }
 
-      const [isAfterOpen, isBeforeBaseline] = await Promise.all([
+      const [isAfterOpen, isBeforeBaseline, retainedCommit] = await Promise.all([
         isAncestor(state.gitRoot, openCommit, reviewCommit),
-        isAncestor(state.gitRoot, reviewCommit, baselineCommit),
+        baselineCommit ? isAncestor(state.gitRoot, reviewCommit, baselineCommit) : false,
+        commitForRef(state.gitRoot, retainedReviewRef(workspaceId, reviewCommit)),
       ]);
-      if (!isAfterOpen || !isBeforeBaseline) {
+      if (!isAfterOpen || (!isBeforeBaseline && retainedCommit !== reviewCommit)) {
         throw new Error(`Unknown review reference for workspace ${workspaceId}: ${reviewRef}`);
       }
 
-      return readReviewCommit(state.gitRoot, reviewCommit);
+      return readReviewCommit(state.gitRoot, reviewCommit, root);
     },
   };
 }
@@ -201,7 +208,7 @@ export async function readReviewRef(root: string, reviewRef: string): Promise<Re
   if (!await isKnownReviewCommit(eligibility.gitRoot, commit)) {
     throw new Error(`Unknown Synrex review reference: ${reviewRef}`);
   }
-  return readReviewCommit(eligibility.gitRoot, commit);
+  return readReviewCommit(eligibility.gitRoot, commit, root);
 }
 
 function assertWorkspaceRoot(
@@ -241,14 +248,16 @@ async function initializeWorkspaceState(
 
     if (!openCommit && !baselineCommit) {
       const head = (await git(eligibility.gitRoot, ["rev-parse", "--verify", "HEAD^{commit}"])).stdout.trim();
-      const initialCommit = await createWorkingTreeSnapshot(eligibility.gitRoot, head);
-      await git(eligibility.gitRoot, ["update-ref", state.openRef, initialCommit]);
-      await git(eligibility.gitRoot, ["update-ref", state.baselineRef, initialCommit]);
+      const initial = await createWorkingTreeSnapshot(eligibility.gitRoot, head, root);
+      await git(eligibility.gitRoot, ["update-ref", state.openRef, initial.commit]);
+      await git(eligibility.gitRoot, ["update-ref", state.baselineRef, initial.commit]);
+      state.scopeNote = snapshotScopeNote(initial.excludedRepositories);
       state.openRefAvailable = true;
       state.baselineRefAvailable = true;
     } else {
       state.openRefAvailable = openCommit !== undefined;
       state.baselineRefAvailable = baselineCommit !== undefined;
+      state.scopeNote = await readSnapshotScopeNote(eligibility.gitRoot, baselineCommit ?? openCommit!);
     }
 
     state.gitRoot = eligibility.gitRoot;
@@ -261,7 +270,7 @@ async function initializeWorkspaceState(
 
 function reviewAvailability(state: WorkspaceReviewState | undefined): ReviewAvailability {
   return state?.gitRoot
-    ? { available: true }
+    ? { available: true, ...(state.scopeNote ? { note: state.scopeNote } : {}) }
     : {
         available: false,
         reason: state?.diagnostic ?? "show_changes is unavailable for this workspace.",
@@ -290,27 +299,78 @@ function reviewRefs(
   };
 }
 
-async function createWorkingTreeSnapshot(gitRoot: string, parent: string): Promise<string> {
+function retainedReviewRef(workspaceId: string, commit: string): string {
+  return `${REVIEW_REF_PREFIX}/${safeWorkspaceRefSegment(workspaceId)}/unreviewed/${commit}`;
+}
+
+async function createWorkingTreeSnapshot(
+  gitRoot: string,
+  parent: string,
+  root: string,
+): Promise<{ commit: string; excludedRepositories: number }> {
+  const { pathspec } = reviewScope(gitRoot, root);
   const tempDir = await mkdtemp(join(tmpdir(), "devspace-review-index-"));
   const indexPath = join(tempDir, "index");
   const env = checkpointEnv(indexPath);
+  const resetIndex = async (): Promise<void> => {
+    // Keep siblings at the prior snapshot, but take the workspace's tracked
+    // paths from HEAD. Earlier untracked snapshot files must not bypass new
+    // ignore rules by becoming permanently tracked in this temporary index.
+    await git(gitRoot, ["read-tree", pathspec === "." ? "HEAD" : parent], { env });
+    if (pathspec !== ".") await git(gitRoot, ["reset", "--quiet", "HEAD", "--", pathspec], { env });
+  };
 
   try {
-    await git(gitRoot, ["read-tree", "HEAD"], { env });
-    await git(gitRoot, ["add", "-A", "--", "."], { env });
+    await resetIndex();
+    const excluded: string[] = [];
+    try {
+      await git(gitRoot, ["add", "-A", "--", pathspec], { env });
+    } catch (error) {
+      // Git treats an untracked nested repository as a gitlink, but cannot
+      // stage it before its first commit. Do not traverse its private files
+      // or let it disable review of unrelated parent files. Keep the usual
+      // fast path and only inspect Git's atomic directory entries on failure.
+      const untracked = (await git(gitRoot, ["ls-files", "--others", "--exclude-standard", "-z", "--", pathspec], { env })).stdout;
+      for (const entry of untracked.split("\0")) {
+        if (!entry.endsWith("/")) continue;
+        const eligibility = await getGitEligibility(join(gitRoot, entry));
+        if (eligibility.reason === "no_head") excluded.push(entry.slice(0, -1));
+      }
+      if (excluded.length === 0) throw error;
+      // A failed add may have partially updated the temporary index.
+      await resetIndex();
+      await git(gitRoot, ["add", "-A", "--", pathspec, ...excluded.map((entry) => `:(top,literal,exclude)${entry}`)], { env });
+    }
     const tree = (await git(gitRoot, ["write-tree"], { env })).stdout.trim();
-    return (await git(gitRoot, ["commit-tree", tree, "-p", parent, "-m", "Synrex review snapshot"], { env })).stdout.trim();
+    const message = "Synrex review snapshot"
+      + (excluded.length ? `\n\n${EXCLUDED_REPOSITORIES_TRAILER}${excluded.length}` : "");
+    const commit = (await git(gitRoot, ["commit-tree", tree, "-p", parent, "-m", message], { env })).stdout.trim();
+    return { commit, excludedRepositories: excluded.length };
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
 
-async function readReviewCommit(gitRoot: string, reviewRef: string): Promise<ReviewChangesResult> {
+function snapshotScopeNote(excludedRepositories: number): string | undefined {
+  return excludedRepositories > 0
+    ? `Review excludes ${excludedRepositories} untracked nested Git ${excludedRepositories === 1 ? "repository" : "repositories"} without a HEAD commit; review their contents separately after their first commit.`
+    : undefined;
+}
+
+async function readSnapshotScopeNote(gitRoot: string, commit: string): Promise<string | undefined> {
+  const message = (await git(gitRoot, ["show", "-s", "--format=%B", commit])).stdout;
+  const trailer = message.split("\n").find((line) => line.startsWith(EXCLUDED_REPOSITORIES_TRAILER));
+  return snapshotScopeNote(Number(trailer?.slice(EXCLUDED_REPOSITORIES_TRAILER.length) ?? 0));
+}
+
+async function readReviewCommit(gitRoot: string, reviewRef: string, root: string): Promise<ReviewChangesResult> {
   const parent = (await git(gitRoot, ["rev-parse", "--verify", `${reviewRef}^1`])).stdout.trim();
-  const review = await readReviewBetween(gitRoot, parent, reviewRef);
+  const review = await readReviewBetween(gitRoot, parent, reviewRef, root);
+  const scopeNote = await readSnapshotScopeNote(gitRoot, reviewRef);
   return {
     reviewRef,
-    result: review.summary.files === 0 ? "No changes in this review." : formatChangedFiles(review.summary),
+    result: (review.summary.files === 0 ? "No changes in this review." : formatChangedFiles(review.summary))
+      + (scopeNote ? ` ${scopeNote}` : ""),
     ...review,
   };
 }
@@ -319,11 +379,16 @@ async function readReviewBetween(
   gitRoot: string,
   before: string,
   after: string,
+  root: string,
 ): Promise<Pick<ReviewChangesResult, "summary" | "files" | "patch">> {
-  const patch = (await git(gitRoot, ["diff", "--binary", "--no-color", before, after], {
+  const { pathspec, prefix } = reviewScope(gitRoot, root);
+  // Filter every read, including legacy snapshots created before subdirectory
+  // scoping. The patch and file metadata share the same workspace-relative view.
+  const scopeArgs = [`--relative=${prefix}`, before, after, "--", pathspec];
+  const patch = (await git(gitRoot, ["diff", "--binary", "--no-color", ...scopeArgs], {
     maxBuffer: 50 * 1024 * 1024,
   })).stdout;
-  const numstat = (await git(gitRoot, ["diff", "--numstat", "-z", before, after], {
+  const numstat = (await git(gitRoot, ["diff", "--numstat", "-z", ...scopeArgs], {
     maxBuffer: 50 * 1024 * 1024,
   })).stdout;
   const files = parseNumstat(numstat);
@@ -332,6 +397,15 @@ async function readReviewBetween(
     files,
     patch,
   };
+}
+
+function reviewScope(gitRoot: string, root: string): { pathspec: string; prefix: string } {
+  const subdirectory = relative(gitRoot, root);
+  if (isAbsolute(subdirectory) || subdirectory === ".." || subdirectory.startsWith(`..${sep}`)) {
+    throw new Error("Review workspace must remain inside its Git repository.");
+  }
+  const prefix = subdirectory ? `${subdirectory.split(sep).join("/")}/` : "";
+  return { pathspec: prefix ? `:(top,literal)${prefix}` : ".", prefix };
 }
 
 async function resolveReviewCommit(gitRoot: string, reviewRef: string): Promise<string> {
@@ -369,29 +443,30 @@ async function isKnownReviewCommit(gitRoot: string, reviewCommit: string): Promi
   ])).stdout.trim();
   if (!refs) return false;
 
-  const histories = new Map<string, { open?: string; baseline?: string }>();
+  const histories = new Map<string, { open?: string; baseline?: string; retained?: boolean }>();
   for (const line of refs.split("\n")) {
     const [ref, commit] = line.split("\t");
     if (!ref || !commit) continue;
 
-    const match = ref.match(/^refs\/devspace\/review\/(.+)\/(open|baseline)$/);
+    const match = ref.match(/^refs\/devspace\/review\/([^/]+)\/(open|baseline|unreviewed\/([0-9a-f]{40,64}))$/);
     if (!match) continue;
     const [, workspace, kind] = match;
     if (!workspace || !kind) continue;
 
     const history = histories.get(workspace) ?? {};
-    history[kind as "open" | "baseline"] = commit;
+    if (kind === "open" || kind === "baseline") history[kind] = commit;
+    else if (match[3] === reviewCommit && commit === reviewCommit) history.retained = true;
     histories.set(workspace, history);
   }
 
   const memberships = await Promise.all(
-    [...histories.values()].map(async ({ open, baseline }) => {
-      if (!open || !baseline || reviewCommit === open) return false;
+    [...histories.values()].map(async ({ open, baseline, retained }) => {
+      if (!open || reviewCommit === open) return false;
       const [isAfterOpen, isBeforeBaseline] = await Promise.all([
         isAncestor(gitRoot, open, reviewCommit),
-        isAncestor(gitRoot, reviewCommit, baseline),
+        baseline ? isAncestor(gitRoot, reviewCommit, baseline) : false,
       ]);
-      return isAfterOpen && isBeforeBaseline;
+      return isAfterOpen && (isBeforeBaseline || retained === true);
     }),
   );
   return memberships.some(Boolean);

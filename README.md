@@ -1,136 +1,135 @@
 [![CI](https://github.com/yuezhihuafou/synrex/actions/workflows/ci.yml/badge.svg)](https://github.com/yuezhihuafou/synrex/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/yuezhihuafou/synrex?include_prereleases)](https://github.com/yuezhihuafou/synrex/releases)
+[![Release](https://github.com/yuezhihuafou/synrex/releases)](https://github.com/yuezhihuafou/synrex/releases)
 
-# Synrex — Governed execution for AI
+# Synrex — Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit
 
-**Use ChatGPT as your engineering interface. Keep execution on your own machines.**
+External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
 
-Synrex connects conversational AI to real repositories and long-running engineering work over MCP, with durable jobs, inspectable evidence, and optional execution peers.
+The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
 
-**[Website](https://yuezhihuafou.github.io/synrex/)** · **[Get the latest release](https://github.com/yuezhihuafou/synrex/releases/latest)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Architecture and scope](docs/PRODUCT_CHARTER.md)** · **[Deployment](docs/platform/SINGLE_OWNER_SELF_HOSTED.md)** · **[Contributing](CONTRIBUTING.md)**
+**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. The package version remains `0.5.0`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
 
-**[Security reporting](SECURITY.md)** · **[Platform support matrix](docs/platform/SUPPORTED_PLATFORMS.md)** · **[Portable upgrade and rollback](docs/PORTABLE_DEPLOYMENT.md)**
+**[Website](https://yuezhihuafou.github.io/synrex/)** · **[V2.4 Architecture](docs/ARCHITECTURE_V2.4.md)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 
-> **Early release:** self-hosted, single-owner deployment. Linux is the primary supported platform. Synrex is not a hosted service; end-to-end performance superiority over upstream DevSpace has not yet been established.
+---
 
-**Synrex** is a self-hosted, GPT-first coding and execution harness. ChatGPT
-remains the primary reasoning agent; Synrex supplies workspace-scoped code
-tools, execution, verification, durable tasks, workflow recovery, multi-host
-routing, and architecture safeguards. Coding is the primary use case; generic
-tools can also run authorized simulations, builds and data-processing tasks.
+## Why Synrex?
 
-Synrex is an independently maintained derivative of
-[Waishnav/devspace](https://github.com/Waishnav/devspace), previously known as
-DevSpace Verge and Rev. It preserves the upstream MIT license, source
-attribution, and compatible `devspace` configuration/CLI paths.
+Most coding agents today (Claude Code, Codex CLI, Gemini CLI, Cursor) are **single-machine, single-vendor, session-bound** tools. They shine when you are sitting at one laptop working linearly on one task.
 
-It is not an official DevSpace release.
+Power users quickly hit a different workflow — **Supervisory Engineering**:
+- Running **5–10 parallel workstreams** across a workstation, a GPU box, a Windows desktop, and remote servers.
+- Discussing architecture, trade-offs, and debugging with a high-level reasoning session — then **dispatching bounded local workers** (Codex, Claude, OpenCode, Pi, Antigravity, ACP) in isolated Git worktrees to execute the edits.
+- Launching long builds, benchmarks, or training runs that must **survive disconnects, browser refreshes, and closed terminals**.
+- Reaching local `stdio` MCP tools (desktop GUI automation, internal databases, lab/hardware sensors) on the exact machine that owns them.
+- Refusing to lock all of your machines, workflows, and state into a single AI vendor or web chat UI.
 
-**Deployment model:** one Owner per self-hosted installation. Every person
-running Synrex supplies their own machines, domain, OAuth credentials and
-state; there is no shared vendor-hosted hub or required multi-user service.
-Single-machine coding is the default; optional execution peers can be used for
-local models and simulations. See
-[`SINGLE_OWNER_SELF_HOSTED.md`](docs/platform/SINGLE_OWNER_SELF_HOSTED.md)
-for production security, automatic reconnection and persistence boundaries.
+**Synrex is not another coding agent and not tied to one chat provider.** It is a **self-hosted, single-owner MCP & OAuth execution fabric** that owns durable state, workspaces, worktrees, multi-host routing, external MCP mounts, local agent delegation, and an independent Web Console — so any MCP-capable AI frontend (ChatGPT, Gemini, Claude, desktop clients, API frontends, or CLI tools) becomes a replaceable steering wheel.
 
-## Why Synrex exists
+```mermaid
+flowchart LR
+    subgraph Reasoning["Reasoning Plane (Any MCP Client)"]
+        C1["ChatGPT / Gemini / Claude"]
+        C2["Desktop / API / CLI Clients"]
+    end
 
-The upstream project provides the core idea: expose selected local coding
-workspaces through MCP. Synrex keeps that foundation and develops it further for
-heavy agent workflows rather than treating every tool call as a short,
-fully-inline request.
+    subgraph Control["Synrex Coordinator + Web Console (Self-Hosted)"]
+        Auth["Single-Owner OAuth 2.1 + MCP"]
+        Router["Multi-Node Router & Sticky Leases"]
+        Console["Standalone Web Console (Tasks, Traces, Metrics)"]
+        Gov["Architecture Guardrails & Learning Store"]
+    end
 
-Current Synrex-specific work includes:
+    subgraph Mesh["Your Execution Mesh"]
+        N1["Linux Workstation\nWorktrees · systemd Tasks · Serena/LSP"]
+        N2["GPU / Compute Node\nDurable Builds · Local Codex/Claude/Pi"]
+        N3["Windows / Peer Nodes\nRemote MCP Mounts (agent-desktop, etc.)"]
+    end
 
-- bounded model-facing command results while preserving complete local logs
-- stable `runId` references with on-demand `read`, `tail`, `grep`, byte-range,
-  and metadata retrieval
-- durable long-running tasks that can detach from an MCP request and be queried
-  later without occupying the conversation
-- compact error/status reporting with exit codes and persisted terminal state
-- conversation-aware workspace reuse and isolated Git worktree support
-- semantic code navigation backed by Serena/LSP with bounded backend reuse
-- versioned architecture intent with deterministic conformance checks, explicit
-  architecture-change rationale, and optional LSP diagnostics as secondary evidence
-- bounded caches and log retention to control long-session resource growth
-- user-level deployment helpers for persistent remote Synrex installations
-- compatibility with the existing local-agent and MCP workflow inherited from
-  upstream DevSpace
-
-The design goal is to give GPT an efficient, inspectable engineering execution
-loop: maximize verifiable task completion while reducing context overhead,
-interruptions, and architecture drift. Keep the model context high-signal
-without throwing away the raw evidence needed for debugging and verification.
-
-**Product contract:** [Product Charter](docs/PRODUCT_CHARTER.md), [Roadmap](docs/SYNREX_PRODUCT_ROADMAP.md),
-and [ChatGPT plugin description](docs/PLUGIN_DESCRIPTION.md). Research Harness
-is a separate research application, not a Synrex mode or mandatory dependency.
-
-Architecture governance is documented in `docs/architecture-governance.md`.
-Its purpose is design consistency during repeated agent edits, not to turn the
-repository into a speculative knowledge-graph project.
-
-## Status
-
-Synrex is usable, but it is still an early independent release line. The
-`v0.2.0` milestone was a self-hosted public preview; `v0.3.0`
-consolidated the independently deployed Console and portable deployment.
-The `v0.4.0` source line closes verified historical feature gaps with
-workspace lifecycle, safe retention and release-aware observability. Check the actual
-GitHub release and live manifest before assuming a source change is shipped.
-Versioning is separate from upstream DevSpace's release numbering.
-The published [v0.4.4 release](https://github.com/yuezhihuafou/synrex/releases/tag/v0.4.4)
-improves first-use setup, Windows background startup and connection diagnostics.
-The [latest release page](https://github.com/yuezhihuafou/synrex/releases/latest)
-is authoritative for installation artifacts; a commit on `main` is not by itself
-a production release.
-
-For a reproducible demonstration, use the deliberately failing test fixture in
-[`examples/public-demo`](examples/public-demo) and follow the
-[recording checklist](docs/launch/PUBLIC_DEMO.md). This shows an actual
-inspect → edit → test → verify loop rather than a prepared success screen.
-
-Linux is the primary production and release-gated environment. macOS is part of
-the blocking pull-request smoke matrix. Windows remains a compatibility signal:
-the inherited runtime is exercised there, but known Windows-specific command
-shell and lifecycle differences mean the full Windows suite is not yet a release
-gate.
-
-## Requirements
-
-- Node.js `>=22.19 <27`
-- pnpm `11.25.0` (building from source; not required for the packaged installer)
-- Git
-- a Bash-compatible shell for the existing cross-platform workflow
-- `ffmpeg` for optional image/ROS2 image previews (required if using those tools)
-
-For the fully supported production path, use Linux. macOS and Windows can
-use the portable Node/npm install flow; do not assume those hosts have passed
-all Linux-only subprocess and sandbox tests. See
-[`PORTABLE_DEPLOYMENT.md`](docs/PORTABLE_DEPLOYMENT.md) for verified
-capabilities, limits, side-by-side upgrades and rollback.
-
-## Install an immutable release (recommended)
-
-For Linux, macOS and Windows, the portable installer stages a fixed published
-release under the current user's data directory and leaves existing services
-untouched. After obtaining the repository's deployment scripts:
-
-```bash
-node deploy/portable-install.mjs --plan --version 0.4.4
-node deploy/portable-install.mjs --stage --version 0.4.4
-node deploy/portable-install.mjs --activate --version 0.4.4
+    C1 & C2 --> Auth
+    Auth --> Router
+    Router --> N1 & N2 & N3
+    Console -. "Independent UI (no chat required)" .- Control
 ```
 
-These commands require that `v0.4.4` has actually appeared in
-[GitHub Releases](https://github.com/yuezhihuafou/synrex/releases).
-For earlier releases, substitute the published version. See
-[`PORTABLE_DEPLOYMENT.md`](docs/PORTABLE_DEPLOYMENT.md) for user-local
-launchers, offline archives, OS autostart, multi-node setup and rollback.
+---
 
-## Install from source (development)
+## Core Capabilities
+
+### 1. Client-Agnostic MCP Control Plane
+- Works with **ChatGPT**, **Gemini** (Connected Apps & Gemini MCP profile), **Claude**, and **Codex** over standard MCP with single-owner OAuth 2.1.
+- Adapts tool surfaces per host while keeping all workspaces, durable tasks, worktrees, and receipts consistent underneath.
+
+### 2. Multi-Node Execution Mesh
+- Connect a primary coordinator with optional Linux, GPU, and Windows execution peers.
+- **Sticky workspace and task pinning**: workspaces never silently migrate when a node goes `offline` or `draining`, preventing accidental replay of non-idempotent side effects.
+- **Explicit host administration (`open_host`)**: inspect and operate authorized nodes without inventing a fake project path, with an opt-in least-privilege Linux administration adapter (`deploy/admin/`).
+
+### 3. Durable Tasks & Compact Runtime
+- **Crash-proof execution**: long-running commands detach into durable runners (Linux `systemd --user` transient units) with stable `taskId` / `runId` handles, bounded `task_wait`, and a Completion Mailbox.
+- **Context-economical output**: bounded previews keep model context high-signal while full logs remain persisted on disk for on-demand `read`, `tail`, `grep`, and byte-range inspection.
+- **Honest failure semantics**: nonzero shell exits are returned as structured data rather than disguised as transport crashes; interrupted writes surface as indeterminate instead of blindly replaying.
+
+### 4. Isolated Git Worktrees & Local Agent Orchestration
+- **Concurrent safety**: parallel sessions operate in isolated Git worktrees backed by `WorkspaceOperationGate` and single-shot aggregate diff checkpoints (`show_changes`).
+- **Meta-harness for local CLIs**: delegate bounded multi-file work to local **Codex, Claude Agent SDK, Pi, OpenCode, Antigravity, Grok, or ACP** drivers with shared Context Packs, isolated writer boundaries, and SQLite-backed event/git evidence.
+
+### 5. Remote External MCP Mounts (`mcp_mount`)
+- Mount up to 16 local `stdio` or Streamable HTTP MCP servers per execution node (e.g., headless multi-agent `agent-desktop`, databases, internal tools).
+- Synrex routes `mcp_mount` calls to the node that owns the active `workspaceId`, turning your personal mesh into a secure, owner-configured remote MCP gateway.
+
+### 6. Human-in-the-Loop Cockpit & Custom Vibe Presets
+
+Custom **Vibe Presets** are thin compositions of existing `WorkflowRunPolicy`, steps and guardrails, not a new state machine. Resolution order is **built-in preset < user configuration < per-run overrides**, subject to protected isolation, approval and strict-sandbox constraints. Configure `workflows.defaultPreset` / `workflows.presets`; use `preset` and `presetOverrides` for a run.
+
+| Preset | Built-in policy | Council for a new plan | Critic | Command/verify sandbox |
+| --- | --- | --- | --- | --- |
+| `vibe-fast` | `direct` | Skip | None by default | `none` |
+| `vibe-pro` | `guarded-coding` | `fast` | Heterogeneous | `none` |
+| `vibe-strict` | `guarded-coding` | `full` | Heterogeneous | `bwrap-workspace-write` |
+
+All three retain a single Codex Worker, verified isolated worktree and L2 delivery approval. An already frozen Council `ExecutionContract` skips repeated Council: dispatch its `councilId` via `workflow_run(action="council_dispatch")` or `action="start"`, with round/digest checks where supplied. A Council result alone does not start a Worker.
+
+The delivery actions exposed by MCP `workflow_run` are only `delivery_preview` and `delivery_export_patch`; merge and cleanup are not MCP actions. L2/L3 approval gates reject `mcp_agent` with `APPROVAL_REQUIRES_HUMAN_CONSOLE` and a trusted Console Deep Link. Humans complete L2 approval and explicit fast-forward merge / conservative cleanup in the owner-authenticated, same-origin-checked Console. L3 still requires independently enforceable authorization; a Console link is not that authorization.
+
+`sandboxProfile` covers command/verification steps, **not the entire CLI Worker**. `vibe-fast` / `vibe-pro` default to `none`; `vibe-strict` defaults to `bwrap-workspace-write`, fails closed when unavailable, and cannot be downgraded by a preset override.
+
+The Cockpit retains operational visibility, diffs and delivery evidence across hosts. Existing Council and optional BYO-API views are supporting interfaces.
+
+---
+
+## When to Use Synrex (Honest Comparison)
+
+| Tool / Approach | Best For | Where Synrex Fits Differently |
+| :--- | :--- | :--- |
+| **Claude Code / Codex CLI / Gemini CLI** | Fast, zero-setup coding in a local terminal on a single machine | Synrex is **not** a replacement for local CLIs — it sits **above** them to orchestrate multiple machines, run durable `systemd` jobs, isolate concurrent workstreams, and connect any cloud/desktop AI client |
+| **Paperclip / OpenAI Symphony / Composio `agent-orchestrator`** | Ticket-driven autonomous PR factories (Linear/Jira → bot queues → PRs) | Synrex is built for **interactive human-in-the-loop supervision across real machines** (Linux + GPU + Windows + lab hardware), not blind ticket factories |
+| **Coder** | Enterprise Terraform/Kubernetes cloud dev environments | Synrex is a **single lightweight Node.js binary** for your real personal machines — zero Kubernetes, zero Terraform |
+| **OpenClaw / Autonomous Agent Runtimes** | Always-on autonomous personal assistants running their own API-billed agent loop via IM channels | Synrex is **engineering-first**: isolated Git worktrees, `show_changes` diff cards, architecture guardrails, and fail-closed non-idempotent task receipts |
+| **Plain MCP Shell / Single-Host MCP Gateways** | Exposing quick local tools on one machine | Synrex adds **multi-node sticky routing**, durable crash-proof processes, compact log retrieval, local subagent orchestration, and an independent observability Console |
+| **Upstream `Waishnav/devspace`** | Minimal, lightweight single-host MCP coding bridge | Synrex preserves MIT attribution and compatible `devspace` CLI aliases while extending into multi-node routing, durable tasks, `mcp_mount`, Gemini support, governance, and Console |
+
+> **If you only code linearly on one laptop inside one CLI, stick with Claude Code or Codex CLI.** Reach for Synrex when you manage multiple machines, parallel supervisory sessions, long-running jobs, local MCP tools across hosts, or multiple AI clients.
+
+---
+
+## Quickstart
+
+### Requirements
+- **Linux** (primary production & release-gated platform; macOS and Windows supported for portable execution peers)
+- **Node.js** `>=22.19 <27`
+- **pnpm** `11.25.0` (when building from source)
+- **Git** and a Bash-compatible shell (`ffmpeg` optional for media/image inspection)
+
+### Try in 60 Seconds with Docker (Zero Risk Sandbox)
+
+```bash
+docker compose -f docker-compose.demo.yml up --build
+# Open http://127.0.0.1:7676/console (default demo password: synrex-demo-local)
+```
+
+### Install from Source (Development)
 
 ```bash
 git clone https://github.com/yuezhihuafou/synrex.git
@@ -142,77 +141,54 @@ pnpm build
 npm link
 ```
 
-The preferred CLI is `synrex`; `devspace` remains a compatible legacy alias
-using the same configuration and runtime (no duplicate state):
+### Initialize and Run
 
 ```bash
-synrex init
-synrex doctor
-synrex serve
+synrex init       # Select allowed project roots and single-owner auth
+synrex doctor     # Verify environment, roots, and discovery health
+synrex serve      # Start the MCP + OAuth server and Web Console
 ```
 
-For a persistent Linux user service, see `docs/compact-runtime.md` and:
+> `devspace` remains a compatible legacy CLI alias pointing to the exact same configuration and runtime.
+
+### Install an Immutable Release (Recommended for Persistent Hosts)
 
 ```bash
-bash deploy/install-user-service.sh
+node deploy/portable-install.mjs --plan --version 0.4.6
+node deploy/portable-install.mjs --stage --version 0.4.6
+node deploy/portable-install.mjs --activate --version 0.4.6
 ```
 
-This installer is **first-install only**: it refuses to overwrite an existing
-`devspace.service`. Upgrade an existing self-hosted installation using the
-immutable release, owner-state backup, validation and rollback procedure in
-[`SINGLE_OWNER_SELF_HOSTED.md`](docs/platform/SINGLE_OWNER_SELF_HOSTED.md).
+See [Quickstart Guide](docs/TRY_SYNREX.md), [Setup Guide](docs/setup.md), and [Portable Deployment](docs/PORTABLE_DEPLOYMENT.md) for local testing, remote HTTPS exposure (Cloudflare Tunnel / Tailscale Funnel), persistent `systemd --user` services, and multi-node enrollment.
 
-For a first demonstration, see [Setup Guide](docs/setup.md),
-[Portable Deployment](docs/PORTABLE_DEPLOYMENT.md) and
-[Public Demo Guide](docs/launch/PUBLIC_DEMO.md). Do not demonstrate against
-private repositories, real tokens, or a publicly accessible unauthenticated
-shell.
+---
 
-## Development
+## Security & Trust Boundaries
+
+Synrex is **single-owner, self-hosted software** — there is no vendor cloud, shared hub, or telemetry server.
+
+- **Important:** Workspace shell commands (`exec_command` / `bash`) run with your local OS user's permissions and are **not** a kernel sandbox. Treat allowed project roots and execution accounts accordingly.
+- **Built-in safeguards:** Single-owner OAuth 2.1 with explicit enrollment controls, `allowedRoots` path enforcement, fail-closed non-idempotent task semantics, root-owned opt-in least-privilege Linux admin policy (`deploy/admin/`), and read-only default diagnostics.
+
+Read the full threat model and hardening checklist in **[docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)** before exposing an endpoint to the internet.
+
+---
+
+## Development & Verification
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm dev:seed
-pnpm dev
+pnpm dev:seed            # Isolated checkout-local dev state
 pnpm typecheck
 pnpm test
-pnpm test:package-install
-pnpm benchmark:compare results.jsonl
+pnpm architecture:check
 pnpm build
 ```
 
-`dev:seed` creates checkout-local development state so source testing does not
-modify the normal installation. See `docs/development.md` for the development
-and manual-QA workflow.
+See [docs/development.md](docs/development.md) and [docs/README.md](docs/README.md) for the full documentation map.
 
-## Project layout
+---
 
-- `src/` — MCP server, workspace/runtime logic, durable tasks, semantic tooling,
-  local-agent integration, and tests
-- `bin/` — command-line launchers
-- `docs/` — operation, development, security, and Synrex runtime documentation
-- `deploy/` — persistent user-service deployment helpers
-- `schema/` — configuration schema
-- `skills/` — agent-facing skills shipped with the project
-- `test/` — package/install smoke tests
+## Relationship to Upstream & License
 
-## Relationship to upstream
-
-Synrex (formerly DevSpace Verge / Rev) is derived from
-[Waishnav/devspace](https://github.com/Waishnav/devspace), by Waishnav and
-contributors. The original copyright and MIT permission notice are preserved
-verbatim in `LICENSE` as required by that license. `NOTICE` records the
-relationship between the upstream work and this independently maintained
-derivative.
-
-Where Synrex has not intentionally changed behavior, upstream DevSpace
-documentation remains useful as background. Synrex-specific behavior and release
-instructions in this repository take precedence for this fork.
-
-## License
-
-MIT. See `LICENSE` and `NOTICE`.
-
-The MIT license permits modification, redistribution, publication, sublicensing,
-and sale of copies, provided the original copyright and permission notice are
-included in copies or substantial portions of the software.
+Synrex is an independently maintained MIT-licensed derivative of [Waishnav/devspace](https://github.com/Waishnav/devspace), preserving original copyright notices in [`LICENSE`](LICENSE) and provenance in [`NOTICE`](NOTICE). It is not an official DevSpace release.

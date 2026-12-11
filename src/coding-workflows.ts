@@ -1,3 +1,4 @@
+import { ignoredDigest } from "./workspace-integrity.js";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -5,43 +6,56 @@ import { dirname, relative, resolve, join } from "node:path";
 import Database from "better-sqlite3";
 import { assessGoal } from "./goal-continuity.js";
 
-export type CodingWorkflowStatus = "active" | "blocked" | "completed" | "cancelled";
-
-export interface CodingWorkflowCheckpoint {
-  summary: string;
-  phase: string;
-  completedSteps: string[];
-  nextSteps: string[];
-  blockers: string[];
-  checks: string[];
-  taskIds: string[];
-  /** Criterion references to observed verification events, not model-reported checks. */
-  criterionEvidence?: Array<{ criterion: number; eventId: string }>;
-  /** Explicitly associated Subagent handles; never infer unrelated agents. */
-  agentIds?: string[];
-  gitHead?: string;
-  gitStatus?: string;
-}
-
-export interface WorkflowExecutionEvidence {
-  eventId: string;
-  workflowId: string;
-  kind: "command" | "verification" | "edit";
-  status: "working" | "running" | "input_required" | "completed" | "failed" | "cancelled" | "unknown";
-  runId?: string;
-  taskId?: string;
-  sessionId?: number;
-  exitCode?: number;
-  command?: string;
-  workingDirectory?: string;
-  workspaceId?: string;
-  nodeAlias?: string;
-  source?: "exec_command" | "task_receipt" | "process_receipt" | "apply_patch" | "semantic_edit";
-  verificationScope?: string[];
-  fingerprint?: string;
-  stale?: boolean;
-  observedAt: string;
-}
+import type {
+  CodingWorkflowStatus,
+  WorkflowRunStatus,
+  WorkflowRunPolicy,
+  WorkflowStepKind,
+  WorkflowStepSpec,
+  WorkflowRunBudget,
+  WorkflowRunGuardrails,
+  WorkflowStepOutcome,
+  WorkflowRunRecord,
+  ResourceLease,
+  CouncilStatus,
+  CouncilMode,
+  CouncilScopeMode,
+  CouncilPhase,
+  CouncilPeerCritique,
+  CouncilRoundSnapshot,
+  CouncilProposal,
+  ExecutionContract,
+  CouncilRecord,
+  CodingWorkflowCheckpoint,
+  WorkflowExecutionEvidence,
+  CodingWorkflow,
+  WorkflowEvent,
+} from "./coding-workflow-types.js";
+export type {
+  CodingWorkflowStatus,
+  WorkflowRunStatus,
+  WorkflowRunPolicy,
+  WorkflowStepKind,
+  WorkflowStepSpec,
+  WorkflowRunBudget,
+  WorkflowRunGuardrails,
+  WorkflowStepOutcome,
+  WorkflowRunRecord,
+  ResourceLease,
+  CouncilStatus,
+  CouncilMode,
+  CouncilScopeMode,
+  CouncilPhase,
+  CouncilPeerCritique,
+  CouncilRoundSnapshot,
+  CouncilProposal,
+  ExecutionContract,
+  CouncilRecord,
+  CodingWorkflowCheckpoint,
+  WorkflowExecutionEvidence,
+  CodingWorkflow,
+  WorkflowEvent,
+} from "./coding-workflow-types.js";
 
 /** Hash the actual Git contents in scope (committed tree, dirty diff and untracked files).
  * Unlike HEAD/status alone this detects a second edit to an already-dirty file.
@@ -84,6 +98,7 @@ export function verificationFingerprint(root: string, scope: readonly string[]):
   });
   try {
     const hash = createHash("sha256");
+    hash.update(ignoredDigest(root));
     for (const bytes of [git("ls-tree", "-r", "-z", "HEAD", "--", ...paths),
       git("diff", "--binary", "HEAD", "--", ...paths)]) hash.update(bytes);
     const untracked = git("ls-files", "-z", "--others", "--exclude-standard", "--", ...paths)
@@ -98,29 +113,6 @@ export function verificationFingerprint(root: string, scope: readonly string[]):
     }
     return hash.digest("hex");
   } catch { return undefined; }
-}
-
-export interface CodingWorkflow {
-  workflowId: string;
-  workspaceRoot: string;
-  /** Stable session identity for cross-conversation recovery; optional for legacy records. */
-  workspaceId?: string;
-  title: string;
-  goal: string;
-  acceptanceCriteria: string[];
-  constraints: string[];
-  status: CodingWorkflowStatus;
-  revision: number;
-  checkpoint: CodingWorkflowCheckpoint;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface WorkflowEvent {
-  revision: number;
-  status: CodingWorkflowStatus;
-  checkpoint: CodingWorkflowCheckpoint;
-  createdAt: string;
 }
 
 type DbRow = {
@@ -162,6 +154,94 @@ function fromRow(row: DbRow): CodingWorkflow {
     checkpoint: JSON.parse(row.checkpoint_json) as CodingWorkflowCheckpoint,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+type ResourceLeaseRow = {
+  lease_id: string;
+  resource_key: string;
+  holder_id: string;
+  node_id: string | null;
+  capacity: number;
+  expires_at: string;
+  created_at: string;
+};
+
+function fromResourceLeaseRow(row: ResourceLeaseRow): ResourceLease {
+  return {
+    leaseId: row.lease_id,
+    resourceKey: row.resource_key,
+    holderId: row.holder_id,
+    ...(row.node_id ? { nodeId: row.node_id } : {}),
+    capacity: row.capacity,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  };
+}
+
+type WorkflowRunRow = {
+  baseline_sha: string | null;
+  ignored_snapshot: string | null;
+  run_id: string;
+  workflow_id: string;
+  workspace_root: string;
+  workspace_session_id: string | null;
+  node_alias: string | null;
+  policy: WorkflowRunPolicy;
+  status: WorkflowRunStatus;
+  current_step_index: number;
+  steps_json: string;
+  outcomes_json: string;
+  budget_json: string;
+  guardrails_json: string;
+  rework_rounds: number;
+  consecutive_failures: number;
+  last_error_signature: string | null;
+  active_task_id: string | null;
+  active_agent_id: string | null;
+  pending_approval_json: string | null;
+  resume_after: string | null;
+  summary: string | null;
+  error: string | null;
+  delivery_card_json: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+};
+
+function fromWorkflowRunRow(row: WorkflowRunRow): WorkflowRunRecord {
+  return {
+    runId: row.run_id,
+    ...(row.baseline_sha ? { baselineSha: row.baseline_sha } : {}),
+    ...(row.ignored_snapshot ? { ignoredSnapshot: row.ignored_snapshot } : {}),
+    workflowId: row.workflow_id,
+    workspaceRoot: row.workspace_root,
+    ...(row.workspace_session_id ? { workspaceId: row.workspace_session_id } : {}),
+    ...(row.node_alias ? { nodeAlias: row.node_alias } : {}),
+    policy: row.policy,
+    status: row.status,
+    currentStepIndex: row.current_step_index,
+    steps: JSON.parse(row.steps_json) as WorkflowStepSpec[],
+    stepOutcomes: JSON.parse(row.outcomes_json) as WorkflowStepOutcome[],
+    budget: JSON.parse(row.budget_json) as WorkflowRunBudget,
+    guardrails: JSON.parse(row.guardrails_json) as WorkflowRunGuardrails,
+    reworkRounds: row.rework_rounds,
+    consecutiveFailures: row.consecutive_failures,
+    ...(row.last_error_signature ? { lastErrorSignature: row.last_error_signature } : {}),
+    ...(row.active_task_id ? { activeTaskId: row.active_task_id } : {}),
+    ...(row.active_agent_id ? { activeAgentId: row.active_agent_id } : {}),
+    ...(row.pending_approval_json
+      ? { pendingApproval: JSON.parse(row.pending_approval_json) as WorkflowRunRecord["pendingApproval"] }
+      : {}),
+    ...(row.resume_after ? { resumeAfter: row.resume_after } : {}),
+    ...(row.summary ? { summary: row.summary } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    ...(row.delivery_card_json
+      ? { deliveryCard: JSON.parse(row.delivery_card_json) as Record<string, unknown> }
+      : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.finished_at ? { finishedAt: row.finished_at } : {}),
   };
 }
 
@@ -259,6 +339,87 @@ export class CodingWorkflowStore {
       on coding_workflow_evidence(workflow_id, status)`);
     this.db.exec(`create index if not exists coding_workflow_evidence_task_idx
       on coding_workflow_evidence(workflow_id, task_id)`);
+    this.db.exec(`
+      create table if not exists coding_resource_leases (
+        lease_id text primary key,
+        resource_key text not null,
+        holder_id text not null,
+        node_id text,
+        capacity integer not null check (capacity >= 1),
+        expires_at text not null,
+        created_at text not null
+      );
+      create index if not exists coding_resource_leases_key_idx
+        on coding_resource_leases(resource_key, expires_at);
+      create index if not exists coding_resource_leases_holder_idx
+        on coding_resource_leases(holder_id);
+      create table if not exists coding_workflow_runs (
+        run_id text primary key,
+        workflow_id text not null references coding_workflows(workflow_id) on delete cascade,
+        workspace_root text not null,
+        workspace_session_id text,
+        node_alias text,
+        policy text not null,
+        status text not null check (status in ('working', 'waiting', 'input_required', 'completed', 'failed', 'cancelled')),
+        current_step_index integer not null default 0,
+        steps_json text not null,
+        outcomes_json text not null,
+        budget_json text not null,
+        guardrails_json text not null,
+        rework_rounds integer not null default 0,
+        consecutive_failures integer not null default 0,
+        last_error_signature text,
+        active_task_id text,
+        active_agent_id text,
+        pending_approval_json text,
+        resume_after text,
+        summary text,
+        error text,
+        delivery_card_json text,
+        created_at text not null,
+        updated_at text not null,
+        finished_at text
+      );
+      create index if not exists coding_workflow_runs_workspace_idx
+        on coding_workflow_runs(workspace_root, updated_at desc);
+      create index if not exists coding_workflow_runs_workflow_idx
+        on coding_workflow_runs(workflow_id, updated_at desc);
+      create index if not exists coding_workflow_runs_status_idx
+        on coding_workflow_runs(status, updated_at desc);
+      create table if not exists coding_councils (
+        council_id text primary key,
+        workspace_root text not null,
+        node_alias text,
+        prompt text not null,
+        mode text not null default 'full',
+        participants_json text not null,
+        chair_target text,
+        status text not null check (status in ('running', 'ready', 'dispatched', 'failed', 'cancelled')),
+        proposals_json text not null default '[]',
+        contract_json text,
+        dispatched_run_id text,
+        summary text,
+        error text,
+        created_at text not null,
+        updated_at text not null,
+        finished_at text
+      );
+      create index if not exists coding_councils_updated_idx
+        on coding_councils(updated_at desc);
+    `);
+    const runColumns = this.db.pragma("table_info(coding_workflow_runs)") as Array<{ name: string }>;
+    for (const column of ["baseline_sha", "ignored_snapshot"]) {
+      if (!runColumns.some(c => c.name === column)) this.db.exec(`alter table coding_workflow_runs add column ${column} text`);
+    }
+    const councilColumns = new Set((this.db.prepare("PRAGMA table_info(coding_councils)").all() as Array<{ name: string }>).map((c) => c.name));
+    for (const [name, definition] of Object.entries({
+      scope_mode: "text not null default 'workspace'", phase: "text not null default 'round1'",
+      current_round: "integer not null default 1", locale: "text not null default 'en'",
+      steering_prompt: "text", label_map_json: "text not null default '{}'",
+      peer_critiques_json: "text not null default '[]'", rounds_json: "text not null default '[]'",
+    })) {
+      if (!councilColumns.has(name)) this.db.exec(`ALTER TABLE coding_councils ADD COLUMN ${name} ${definition}`);
+    }
   }
 
   close(): void {
@@ -361,6 +522,315 @@ export class CodingWorkflowStore {
   activeLeaseCount(workspaceId: string, now = new Date()): number {
     return (this.db.prepare(`select count(*) as n from coding_workspace_leases
       where workspace_id = ? and expires_at > ?`).get(workspaceId, now.toISOString()) as { n: number }).n;
+  }
+
+  /**
+   * Persistent, crash-safe resource leases (e.g. `node:4090:gpu`, `repo:<hash>:write`).
+   * Enforces capacity atomically inside an immediate SQLite transaction and
+   * automatically reaps expired leases from crashed or disconnected holders.
+   */
+  acquireResourceLease(input: {
+    resourceKey: string;
+    holderId: string;
+    nodeId?: string;
+    capacity?: number;
+    ttlMs?: number;
+    now?: number;
+  }): ResourceLease {
+    const resourceKey = input.resourceKey.trim();
+    const holderId = input.holderId.trim();
+    if (!/^[a-zA-Z0-9._:/-]{1,160}$/.test(resourceKey)) {
+      throw new Error(`Invalid resourceKey: ${input.resourceKey}`);
+    }
+    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(holderId)) {
+      throw new Error(`Invalid holderId: ${input.holderId}`);
+    }
+    const capacity = Math.trunc(input.capacity ?? 1);
+    if (!Number.isFinite(capacity) || capacity < 1 || capacity > 64) {
+      throw new Error("Resource lease capacity must be between 1 and 64.");
+    }
+    const ttlMs = Math.trunc(input.ttlMs ?? 15 * 60_000);
+    if (!Number.isFinite(ttlMs) || ttlMs < 5_000 || ttlMs > 4 * 60 * 60_000) {
+      throw new Error("Resource lease TTL must be between 5 seconds and 4 hours.");
+    }
+    const nowMs = input.now ?? Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + ttlMs).toISOString();
+
+    return this.db.transaction(() => {
+      this.db.prepare("delete from coding_resource_leases where resource_key = ? and expires_at <= ?")
+        .run(resourceKey, nowIso);
+      const existing = this.db.prepare(`select * from coding_resource_leases
+        where resource_key = ? and holder_id = ? and expires_at > ?`)
+        .get(resourceKey, holderId, nowIso) as ResourceLeaseRow | undefined;
+      if (existing) {
+        this.db.prepare("update coding_resource_leases set expires_at = ? where lease_id = ?")
+          .run(expiresAt, existing.lease_id);
+        return fromResourceLeaseRow({ ...existing, expires_at: expiresAt });
+      }
+      const active = this.db.prepare(`select * from coding_resource_leases
+        where resource_key = ? and expires_at > ?`)
+        .all(resourceKey, nowIso) as ResourceLeaseRow[];
+      const effectiveCapacity = active.reduce((min, row) => Math.min(min, row.capacity), capacity);
+      if (active.length >= effectiveCapacity) {
+        const holders = active.map((row) => row.holder_id).join(", ");
+        throw new Error(
+          `Resource lease busy for ${resourceKey} (${active.length}/${effectiveCapacity} in use by ${holders}).`,
+        );
+      }
+      const leaseId = `rl_${randomBytes(12).toString("hex")}`;
+      this.db.prepare(`insert into coding_resource_leases
+        (lease_id, resource_key, holder_id, node_id, capacity, expires_at, created_at)
+        values (?, ?, ?, ?, ?, ?, ?)`)
+        .run(leaseId, resourceKey, holderId, input.nodeId ?? null, capacity, expiresAt, nowIso);
+      return {
+        leaseId,
+        resourceKey,
+        holderId,
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        capacity,
+        expiresAt,
+        createdAt: nowIso,
+      };
+    }).immediate();
+  }
+
+  renewResourceLease(leaseId: string, holderId: string, ttlMs = 15 * 60_000, now = Date.now()): ResourceLease {
+    if (!/^rl_[a-f0-9]{24}$/.test(leaseId)) throw new Error("Invalid resource lease ID.");
+    if (!Number.isFinite(ttlMs) || ttlMs < 5_000 || ttlMs > 4 * 60 * 60_000) {
+      throw new Error("Resource lease TTL must be between 5 seconds and 4 hours.");
+    }
+    const nowIso = new Date(now).toISOString();
+    const expiresAt = new Date(now + ttlMs).toISOString();
+    return this.db.transaction(() => {
+      const row = this.db.prepare(`select * from coding_resource_leases
+        where lease_id = ? and holder_id = ? and expires_at > ?`)
+        .get(leaseId, holderId, nowIso) as ResourceLeaseRow | undefined;
+      if (!row) throw new Error(`Resource lease ${leaseId} expired or is not owned by ${holderId}.`);
+      this.db.prepare("update coding_resource_leases set expires_at = ? where lease_id = ?")
+        .run(expiresAt, leaseId);
+      return fromResourceLeaseRow({ ...row, expires_at: expiresAt });
+    }).immediate();
+  }
+
+  releaseResourceLease(leaseId: string, holderId?: string): boolean {
+    if (!/^rl_[a-f0-9]{24}$/.test(leaseId)) throw new Error("Invalid resource lease ID.");
+    if (holderId) {
+      return this.db.prepare("delete from coding_resource_leases where lease_id = ? and holder_id = ?")
+        .run(leaseId, holderId).changes > 0;
+    }
+    return this.db.prepare("delete from coding_resource_leases where lease_id = ?")
+      .run(leaseId).changes > 0;
+  }
+
+  releaseHolderResourceLeases(holderId: string): number {
+    return this.db.prepare("delete from coding_resource_leases where holder_id = ?")
+      .run(holderId).changes;
+  }
+
+  reapExpiredResourceLeases(now = Date.now()): number {
+    return this.db.prepare("delete from coding_resource_leases where expires_at <= ?")
+      .run(new Date(now).toISOString()).changes;
+  }
+
+  listResourceLeases(options: { resourceKey?: string; nodeId?: string; includeExpired?: boolean; now?: number } = {}): ResourceLease[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (options.resourceKey) {
+      clauses.push("resource_key = ?");
+      params.push(options.resourceKey);
+    }
+    if (options.nodeId) {
+      clauses.push("node_id = ?");
+      params.push(options.nodeId);
+    }
+    if (!options.includeExpired) {
+      clauses.push("expires_at > ?");
+      params.push(new Date(options.now ?? Date.now()).toISOString());
+    }
+    const where = clauses.length ? `where ${clauses.join(" and ")}` : "";
+    const rows = this.db.prepare(`select * from coding_resource_leases ${where} order by created_at asc`)
+      .all(...params) as ResourceLeaseRow[];
+    return rows.map(fromResourceLeaseRow);
+  }
+
+  createRun(input: {
+    baselineSha?: string;
+    ignoredSnapshot?: string;
+    workflowId: string;
+    workspaceRoot: string;
+    workspaceId?: string;
+    nodeAlias?: string;
+    policy: WorkflowRunPolicy;
+    steps: WorkflowStepSpec[];
+    budget: WorkflowRunBudget;
+    guardrails?: WorkflowRunGuardrails;
+  }): WorkflowRunRecord {
+    const workspaceRoot = resolve(input.workspaceRoot);
+    this.getRequired(input.workflowId, workspaceRoot);
+    const runId = `wfr_${randomBytes(12).toString("hex")}`;
+    const now = new Date().toISOString();
+    this.db.prepare(`insert into coding_workflow_runs
+      (run_id, workflow_id, workspace_root, workspace_session_id, node_alias, policy, status,
+       current_step_index, steps_json, outcomes_json, budget_json, guardrails_json,
+       rework_rounds, consecutive_failures, created_at, updated_at, baseline_sha, ignored_snapshot)
+      values (?, ?, ?, ?, ?, ?, 'working', 0, ?, '[]', ?, ?, 0, 0, ?, ?, ?, ?)`)
+      .run(
+        runId,
+        input.workflowId,
+        workspaceRoot,
+        input.workspaceId ?? null,
+        input.nodeAlias ?? null,
+        input.policy,
+        JSON.stringify(input.steps),
+        JSON.stringify(input.budget),
+        JSON.stringify(input.guardrails ?? {}),
+        now,
+        now,
+        input.baselineSha ?? null,
+        input.ignoredSnapshot ?? null,
+      );
+    return this.getRunById(runId)!;
+  }
+
+  getRunById(runId: string): WorkflowRunRecord | undefined {
+    if (!/^wfr_[a-f0-9]{24}$/.test(runId)) throw new Error("Invalid workflow run ID.");
+    const row = this.db.prepare("select * from coding_workflow_runs where run_id = ?")
+      .get(runId) as WorkflowRunRow | undefined;
+    return row ? fromWorkflowRunRow(row) : undefined;
+  }
+
+  getRun(runId: string, root: string): WorkflowRunRecord | undefined {
+    if (!/^wfr_[a-f0-9]{24}$/.test(runId)) throw new Error("Invalid workflow run ID.");
+    const row = this.db.prepare("select * from coding_workflow_runs where run_id = ? and workspace_root = ?")
+      .get(runId, resolve(root)) as WorkflowRunRow | undefined;
+    return row ? fromWorkflowRunRow(row) : undefined;
+  }
+
+  listRuns(options: {
+    workspaceRoot?: string;
+    workflowId?: string;
+    includeTerminal?: boolean;
+    limit?: number;
+  } = {}): WorkflowRunRecord[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (options.workspaceRoot) {
+      clauses.push("workspace_root = ?");
+      params.push(resolve(options.workspaceRoot));
+    }
+    if (options.workflowId) {
+      clauses.push("workflow_id = ?");
+      params.push(options.workflowId);
+    }
+    if (!options.includeTerminal) {
+      clauses.push("status in ('working', 'waiting', 'input_required')");
+    }
+    const where = clauses.length ? `where ${clauses.join(" and ")}` : "";
+    const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+    const rows = this.db.prepare(`select * from coding_workflow_runs ${where} order by updated_at desc limit ?`)
+      .all(...params, limit) as WorkflowRunRow[];
+    return rows.map(fromWorkflowRunRow);
+  }
+
+  updateRun(runId: string, patch: {
+    status?: WorkflowRunStatus;
+    currentStepIndex?: number;
+    steps?: WorkflowStepSpec[];
+    stepOutcomes?: WorkflowStepOutcome[];
+    reworkRounds?: number;
+    consecutiveFailures?: number;
+    lastErrorSignature?: string | null;
+    activeTaskId?: string | null;
+    activeAgentId?: string | null;
+    pendingApproval?: WorkflowRunRecord["pendingApproval"] | null;
+    resumeAfter?: string | null;
+    summary?: string | null;
+    error?: string | null;
+    deliveryCard?: Record<string, unknown> | null;
+    finishedAt?: string | null;
+  }): WorkflowRunRecord {
+    const current = this.getRunById(runId);
+    if (!current) throw new Error(`Workflow run ${runId} was not found.`);
+    const next: WorkflowRunRecord = {
+      ...current,
+      status: patch.status ?? current.status,
+      currentStepIndex: patch.currentStepIndex ?? current.currentStepIndex,
+      steps: patch.steps ?? current.steps,
+      stepOutcomes: patch.stepOutcomes ?? current.stepOutcomes,
+      reworkRounds: patch.reworkRounds ?? current.reworkRounds,
+      consecutiveFailures: patch.consecutiveFailures ?? current.consecutiveFailures,
+      lastErrorSignature: patch.lastErrorSignature === null ? undefined : (patch.lastErrorSignature ?? current.lastErrorSignature),
+      activeTaskId: patch.activeTaskId === null ? undefined : (patch.activeTaskId ?? current.activeTaskId),
+      activeAgentId: patch.activeAgentId === null ? undefined : (patch.activeAgentId ?? current.activeAgentId),
+      pendingApproval: patch.pendingApproval === null ? undefined : (patch.pendingApproval ?? current.pendingApproval),
+      resumeAfter: patch.resumeAfter === null ? undefined : (patch.resumeAfter ?? current.resumeAfter),
+      summary: patch.summary === null ? undefined : (patch.summary ?? current.summary),
+      error: patch.error === null ? undefined : (patch.error ?? current.error),
+      deliveryCard: patch.deliveryCard === null ? undefined : (patch.deliveryCard ?? current.deliveryCard),
+      updatedAt: new Date().toISOString(),
+      finishedAt: patch.finishedAt === null ? undefined : (patch.finishedAt ?? current.finishedAt),
+    };
+    this.db.prepare(`update coding_workflow_runs set
+      status = ?, current_step_index = ?, steps_json = ?, outcomes_json = ?,
+      rework_rounds = ?, consecutive_failures = ?, last_error_signature = ?,
+      active_task_id = ?, active_agent_id = ?, pending_approval_json = ?,
+      resume_after = ?, summary = ?, error = ?, delivery_card_json = ?,
+      updated_at = ?, finished_at = ?
+      where run_id = ?`).run(
+      next.status,
+      next.currentStepIndex,
+      JSON.stringify(next.steps),
+      JSON.stringify(next.stepOutcomes),
+      next.reworkRounds,
+      next.consecutiveFailures,
+      next.lastErrorSignature ?? null,
+      next.activeTaskId ?? null,
+      next.activeAgentId ?? null,
+      next.pendingApproval ? JSON.stringify(next.pendingApproval) : null,
+      next.resumeAfter ?? null,
+      next.summary ?? null,
+      next.error ?? null,
+      next.deliveryCard ? JSON.stringify(next.deliveryCard) : null,
+      next.updatedAt,
+      next.finishedAt ?? null,
+      runId,
+    );
+    return this.getRunById(runId)!;
+  }
+
+  /**
+   * Fail-closed crash reconciliation on runtime startup:
+   * - Never blindly replays interrupted non-idempotent write steps.
+   * - Transitions interrupted `working` runs without an attached durable task to
+   *   `input_required` and releases their stale resource leases.
+   */
+  reconcileInterruptedRuns(reason = "Runtime restarted while step was in progress; inspect live workspace state before resuming."): WorkflowRunRecord[] {
+    const affected: WorkflowRunRecord[] = [];
+    this.reapExpiredResourceLeases();
+    const working = this.listRuns({ includeTerminal: false, limit: 100 })
+      .filter((run) => run.status === "working");
+    for (const run of working) {
+      if (run.activeTaskId) {
+        // Surviving systemd durable task handle can be re-attached cleanly.
+        continue;
+      }
+      this.releaseHolderResourceLeases(run.runId);
+      const step = run.steps[run.currentStepIndex];
+      const updated = this.updateRun(run.runId, {
+        status: "input_required",
+        activeAgentId: null,
+        pendingApproval: {
+          stepId: step?.id ?? `step_${run.currentStepIndex}`,
+          reason,
+          tier: step?.governanceTier ?? "L1",
+          requestedAt: new Date().toISOString(),
+        },
+        summary: reason,
+      });
+      affected.push(updated);
+    }
+    return affected;
   }
 
   getRequired(workflowId: string, root: string): CodingWorkflow {
@@ -646,6 +1116,165 @@ export class CodingWorkflowStore {
       return this.getRequired(input.workflowId, workspaceRoot);
     }).immediate();
   }
+
+  createCouncil(input: {
+    scopeMode?: CouncilScopeMode;
+    locale?: "zh" | "en";
+    workspaceRoot: string;
+    nodeAlias?: string;
+    prompt: string;
+    mode: CouncilMode;
+    participants: string[];
+    chairTarget?: string;
+  }): CouncilRecord {
+    const now = new Date().toISOString();
+    const councilId = `cnc_${randomBytes(12).toString("hex")}`;
+    const workspaceRoot = input.scopeMode === "brainstorm" ? "" : resolve(input.workspaceRoot);
+    this.db.prepare(`
+      insert into coding_councils (
+        council_id, workspace_root, node_alias, prompt, mode, participants_json,
+        chair_target, status, proposals_json, created_at, updated_at
+      ) values (?, ?, ?, ?, ?, ?, ?, 'running', '[]', ?, ?)
+    `).run(
+      councilId,
+      workspaceRoot,
+      input.nodeAlias ?? null,
+      input.prompt,
+      input.mode,
+      JSON.stringify(input.participants),
+      input.chairTarget ?? null,
+      now,
+      now,
+    );
+    this.db.prepare("UPDATE coding_councils SET scope_mode = ?, locale = ? WHERE council_id = ?")
+      .run(input.scopeMode ?? "workspace", input.locale ?? (/[一-鿿]/.test(input.prompt) ? "zh" : "en"), councilId);
+    return this.getCouncilById(councilId)!;
+  }
+
+  upsertCouncilProposal(councilId: string, roundNo: number, proposal: CouncilProposal, summaryText?: string): CouncilRecord | undefined {
+    return this.db.transaction(() => {
+      const current = this.getCouncilById(councilId);
+      if (!current || current.currentRound !== roundNo || current.status !== "running") return undefined;
+      const proposals = current.proposals.filter((p) => p.target !== proposal.target);
+      proposals.push(proposal);
+      return this.updateCouncil(councilId, { proposals, ...(summaryText === undefined ? {} : { summary: summaryText }) });
+    }).immediate();
+  }
+
+  beginCouncilFollowup(councilId: string, input: { steeringPrompt: string; expectedRound?: number; mode?: CouncilMode; chairTarget?: string }): CouncilRecord {
+    return this.db.transaction(() => {
+      const current = this.getCouncilById(councilId);
+      if (!current) throw new Error(`Unknown council: ${councilId}`);
+      if (current.status !== "ready" || (input.expectedRound !== undefined && input.expectedRound !== current.currentRound)) throw new Error("CONFLICT: Council status or round changed.");
+      if (!input.steeringPrompt.trim()) throw new Error("Steering prompt is required.");
+      const snapshot: CouncilRoundSnapshot = { roundNo: current.currentRound, steeringPrompt: current.steeringPrompt, proposals: current.proposals, labelMap: current.labelMap, peerCritiques: current.peerCritiques, contract: current.contract, finishedAt: current.finishedAt ?? new Date().toISOString() };
+      return this.updateCouncil(councilId, { rounds: [...current.rounds, snapshot], currentRound: current.currentRound + 1,
+        steeringPrompt: input.steeringPrompt.trim(), mode: input.mode ?? current.mode, chairTarget: input.chairTarget ?? current.chairTarget,
+        proposals: [], labelMap: {}, peerCritiques: [], status: "running", phase: "round1", contract: null, error: null, finishedAt: null, summary: "Round started." });
+    }).immediate();
+  }
+
+  getCouncilById(councilId: string): CouncilRecord | undefined {
+    const row = this.db.prepare(`select * from coding_councils where council_id = ?`)
+      .get(councilId) as Record<string, string | null> | undefined;
+    return row ? fromCouncilRow(row) : undefined;
+  }
+
+  listCouncils(limit = 30): CouncilRecord[] {
+    const rows = this.db.prepare(`select * from coding_councils order by updated_at desc limit ?`)
+      .all(Math.max(1, Math.min(100, limit))) as Array<Record<string, string | null>>;
+    return rows.map(fromCouncilRow);
+  }
+
+  updateCouncil(councilId: string, patch: {
+    phase?: CouncilPhase;
+    currentRound?: number;
+    steeringPrompt?: string;
+    mode?: CouncilMode;
+    chairTarget?: string;
+    labelMap?: Record<string, string>;
+    peerCritiques?: CouncilPeerCritique[];
+    rounds?: CouncilRoundSnapshot[];
+    status?: CouncilStatus;
+    proposals?: CouncilProposal[];
+    contract?: ExecutionContract | null;
+    dispatchedRunId?: string | null;
+    summary?: string | null;
+    error?: string | null;
+    finishedAt?: string | null;
+  }): CouncilRecord {
+    const current = this.getCouncilById(councilId);
+    if (!current) throw new Error(`Unknown council: ${councilId}`);
+    const now = new Date().toISOString();
+    const next: CouncilRecord = {
+      ...current,
+      ...patch,
+      phase: patch.phase ?? (patch.status && patch.status !== "running" ? patch.status : current.phase),
+      status: patch.status ?? current.status,
+      proposals: patch.proposals ?? current.proposals,
+      contract: patch.contract === null ? undefined : (patch.contract ?? current.contract),
+      dispatchedRunId: patch.dispatchedRunId === null ? undefined : (patch.dispatchedRunId ?? current.dispatchedRunId),
+      summary: patch.summary === null ? undefined : (patch.summary ?? current.summary),
+      error: patch.error === null ? undefined : (patch.error ?? current.error),
+      updatedAt: now,
+      finishedAt: patch.finishedAt === null ? undefined : (patch.finishedAt ?? current.finishedAt),
+    };
+    this.db.prepare(`
+      update coding_councils
+      set status = ?, proposals_json = ?, contract_json = ?, dispatched_run_id = ?,
+          summary = ?, error = ?, updated_at = ?, finished_at = ?,
+          phase = ?, current_round = ?, steering_prompt = ?, mode = ?, chair_target = ?,
+          label_map_json = ?, peer_critiques_json = ?, rounds_json = ?
+      where council_id = ?
+    `).run(
+      next.status,
+      JSON.stringify(next.proposals),
+      next.contract ? JSON.stringify(next.contract) : null,
+      next.dispatchedRunId ?? null,
+      next.summary ?? null,
+      next.error ?? null,
+      next.updatedAt,
+      next.finishedAt ?? null,
+      next.phase, next.currentRound, next.steeringPrompt ?? null, next.mode, next.chairTarget ?? null,
+      JSON.stringify(next.labelMap), JSON.stringify(next.peerCritiques), JSON.stringify(next.rounds),
+      councilId,
+    );
+    return next;
+  }
+}
+
+function fromCouncilRow(row: Record<string, string | null>): CouncilRecord {
+  const safeParse = <T,>(raw: string | null, fallback: T): T => {
+    if (!raw) return fallback;
+    try { return JSON.parse(raw) as T; } catch { return fallback; }
+  };
+  const contract = safeParse<ExecutionContract | undefined>(row.contract_json, undefined);
+  return {
+    councilId: String(row.council_id),
+    scopeMode: row.scope_mode === "brainstorm" ? "brainstorm" : "workspace",
+    phase: row.status !== "running" ? row.status as CouncilPhase : (row.phase as CouncilPhase ?? "round1"),
+    currentRound: Number(row.current_round ?? 1),
+    locale: row.locale === "zh" ? "zh" : "en",
+    ...(row.steering_prompt ? { steeringPrompt: row.steering_prompt } : {}),
+    labelMap: safeParse<Record<string, string>>(row.label_map_json, {}),
+    peerCritiques: safeParse<CouncilPeerCritique[]>(row.peer_critiques_json, []),
+    rounds: safeParse<CouncilRoundSnapshot[]>(row.rounds_json, []),
+    workspaceRoot: String(row.workspace_root),
+    ...(row.node_alias ? { nodeAlias: row.node_alias } : {}),
+    prompt: String(row.prompt),
+    mode: row.mode === "fast" || row.mode === "debate" ? row.mode : "full",
+    participants: safeParse<string[]>(row.participants_json, []),
+    ...(row.chair_target ? { chairTarget: row.chair_target } : {}),
+    status: (row.status as CouncilStatus) ?? "failed",
+    proposals: safeParse<CouncilProposal[]>(row.proposals_json, []),
+    ...(contract ? { contract } : {}),
+    ...(row.dispatched_run_id ? { dispatchedRunId: row.dispatched_run_id } : {}),
+    ...(row.summary ? { summary: row.summary } : {}),
+    ...(row.error ? { error: row.error } : {}),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    ...(row.finished_at ? { finishedAt: row.finished_at } : {}),
+  };
 }
 
 export function withCodingWorkflowStore<T>(stateDir: string, operation: (store: CodingWorkflowStore) => T): T {

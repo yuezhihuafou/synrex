@@ -9,6 +9,108 @@ import { MultiNodeRouter, type NodeTransport } from "./router.js";
 import { withMultiNodeRouting } from "./mcp-routing.js";
 import { SqliteControlPlaneStore } from "./store.js";
 
+test("recovered remote tasks remain usable by both conversations across coordinator restart", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "synrex-task-recovery-access-"));
+  let store = new SqliteControlPlaneStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const capabilities = { toolMode: "codex" as const, features: [], labels: {}, workspaceRoots: ["/remote"],
+    toolContracts: { open_workspace: 1, task_get: 1, task_cancel: 1, exec_command: 1 } };
+  const local = store.ensureLocalNode({ platform: { os: "linux", arch: "x64" }, capabilities });
+  const remote = store.registerRemoteNode({ id: "node_recovery_owner", platform: { os: "linux", arch: "x64" }, capabilities });
+  const other = store.registerRemoteNode({ id: "node_other_owner", platform: { os: "linux", arch: "x64" }, capabilities });
+  const localTaskId = "task_abcdef0123456789";
+  let opens = 0;
+  const forwarded: Array<{ nodeId: string; name: string; args: Record<string, unknown> }> = [];
+  const transport: NodeTransport = { async call(nodeId, call) {
+    forwarded.push({ nodeId, name: call.name, args: call.arguments });
+    if (call.name === "open_workspace") return { structuredContent: {
+      workspaceId: `ws_peer_${++opens}`, root: call.arguments.path,
+      activeTasks: call.arguments.path === "/remote" ? [{ taskId: localTaskId, status: "working" }] : [],
+    } };
+    return { structuredContent: { taskId: call.arguments.taskId ?? localTaskId, status: "working" } };
+  } };
+  const handlers = new Map<string, (i: Record<string, unknown>, e: Record<string, unknown>) => unknown>();
+  const register = () => {
+    const target = { registerTool(name: string, _def: unknown, handler: (i: Record<string, unknown>, e: Record<string, unknown>) => unknown) {
+      handlers.set(name, handler); return {};
+    }, registerResource() { return {}; } } as unknown as McpRegistrationTarget;
+    const routed = withMultiNodeRouting(target, { store, localNodeId: local.id,
+      router: new MultiNodeRouter(store, transport, local.id) });
+    for (const name of ["open_workspace", "task_get", "task_cancel", "exec_command"]) {
+      (routed.registerTool as any)(name, {}, () => { throw Error("Unexpected local execution"); });
+    }
+  };
+  register();
+  const open = async (path: string, node = remote.id) => (await handlers.get("open_workspace")!({ path, node }, {}) as any).structuredContent;
+  const a = await open("/remote"), b = await open("/remote");
+  const taskId = a.activeTasks[0].taskId;
+  assert.notEqual(a.workspaceId, b.workspaceId);
+  assert.equal(b.activeTasks[0].taskId, taskId);
+  assert.equal(store.resolveTask(taskId)?.workspaceId, a.workspaceId, "recovery must preserve the original binding");
+  for (const workspaceId of [a.workspaceId, b.workspaceId]) {
+    const got = await handlers.get("task_get")!({ workspaceId, taskId }, {}) as any;
+    assert.equal(got.structuredContent.taskId, taskId);
+    assert.equal(forwarded.at(-1)?.args.taskId, localTaskId);
+  }
+  store.close();
+  store = new SqliteControlPlaneStore(dir);
+  register();
+  for (const workspaceId of [a.workspaceId, b.workspaceId]) {
+    await handlers.get("task_get")!({ workspaceId, taskId }, {});
+    await handlers.get("task_cancel")!({ workspaceId, taskId }, {});
+    assert.equal(forwarded.at(-1)?.args.taskId, localTaskId);
+    assert.equal(forwarded.at(-1)?.nodeId, remote.id);
+    await handlers.get("exec_command")!({ workspaceId, cmd: `devspace-task get ${taskId}` }, {});
+    assert.equal(forwarded.at(-1)?.args.cmd, `devspace-task get ${localTaskId}`);
+  }
+  const wrongRoot = await open("/remote/other"), wrongNode = await open("/remote", other.id);
+  assert.notEqual(wrongNode.activeTasks[0].taskId, taskId);
+  for (const workspaceId of [wrongRoot.workspaceId, wrongNode.workspaceId]) {
+    for (const name of ["task_get", "task_cancel"]) {
+      const before = forwarded.length;
+      await assert.rejects(async () => handlers.get(name)!({ workspaceId, taskId }, {}), /does not belong/);
+      assert.equal(forwarded.length, before, "unauthorized calls must not reach the peer");
+    }
+  }
+});
+
+test("task routing rewrites receipt identities without altering command output or embedded JSON", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "synrex-task-payload-"));
+  const store = new SqliteControlPlaneStore(dir);
+  t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
+  const caps = { toolMode: "codex" as const, features: [], labels: {} };
+  const local = store.ensureLocalNode({ platform: { os: "linux", arch: "x64" }, capabilities: caps });
+  const peer = store.registerRemoteNode({ id: "node_payload", platform: { os: "linux", arch: "x64" }, capabilities: caps });
+  store.bindWorkspace({ workspaceId: "ws_global", nodeId: peer.id, localWorkspaceId: "ws_local" });
+  const localTaskId = "task_abcdef0123456789";
+  const taskId = "task_" + "b".repeat(32);
+  store.bindTask({ taskId, nodeId: peer.id, workspaceId: "ws_global", localTaskId });
+  const source = `source contains ${localTaskId} and ${localTaskId}_suffix\n`;
+  const payload = { taskId: localTaskId, workspaceId: "ws_local", nested: { taskId: localTaskId } };
+  const router = new MultiNodeRouter(store, { async call() { return {
+    content: [{ type: "text", text: source }], structuredContent: {
+      taskId: localTaskId, status: "completed", result: source, sourceResult: source, payload,
+      detail: { taskId: localTaskId, status: "completed", command: source },
+    }, _meta: { card: { payload: { patch: source } } },
+  }; } }, local.id);
+  const handlers = new Map<string, (i: Record<string, unknown>, e: Record<string, unknown>) => unknown>();
+  const target = { registerTool(name: string, _def: unknown, handler: (i: Record<string, unknown>, e: Record<string, unknown>) => unknown) {
+    handlers.set(name, handler); return {};
+  }, registerResource() { return {}; } } as unknown as McpRegistrationTarget;
+  const routed = withMultiNodeRouting(target, { router, store, localNodeId: local.id });
+  (routed.registerTool as any)("task_get", {}, () => { throw Error("Unexpected local call"); });
+  const got = await handlers.get("task_get")!({ workspaceId: "ws_global", taskId }, {}) as any;
+  assert.equal(got.content[0].text, source);
+  assert.equal(got.structuredContent.result, source);
+  assert.equal(got.structuredContent.sourceResult, source);
+  assert.deepEqual(got.structuredContent.payload, payload);
+  assert.equal(got._meta.card.payload.patch, source);
+  assert.equal(got.structuredContent.taskId, taskId);
+  assert.equal(got.structuredContent.detail.taskId, taskId);
+  assert.equal(got.structuredContent.detail.command, source);
+  assert.ok(got.content.some((item: any) => item.type === "text" && item.text.includes(taskId)), "text-only clients still need the global handle");
+});
+
 test("Gemini response flattening runs after multi-node routing and preserves coordinator handles", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "synrex-gemini-route-"));
   const store = new SqliteControlPlaneStore(dir);
@@ -397,6 +499,7 @@ test("migrated coordinator preserves global workspace/task IDs while executing l
   for (const name of ["read", "task_get", "task_wait", "exec_command"]) {
     (routed.registerTool as unknown as (n: string, d: unknown, h: (i: Record<string, unknown>) => unknown) => unknown)(name, {}, (input) => {
       inputs.push(input);
+      if (input.workspaceId === "ws_other_local") throw new Error("Task does not belong to the workspace root");
       return { structuredContent: { workspaceId: input.workspaceId, ...(name === "read" ? {} : { taskId: "task_original" }) }, content: [{ type: "text", text: "workspace ws_original" }] };
     });
   }
@@ -409,8 +512,19 @@ test("migrated coordinator preserves global workspace/task IDs while executing l
   await handlers.get("exec_command")!({ workspaceId: "ws_global", cmd: `devspace-task get ${globalTaskId}` }, {});
   assert.equal(inputs.at(-1)?.cmd, "devspace-task get task_original");
   assert.equal(store.resolveTask(globalTaskId)?.localTaskId, "task_original");
+  store.bindWorkspace({ workspaceId: "ws_resumed", nodeId: local.id, localWorkspaceId: "ws_resumed_local" });
+  const resumed = await handlers.get("task_get")!({ workspaceId: "ws_resumed", taskId: globalTaskId }, {}) as typeof task;
+  assert.equal(resumed.structuredContent.taskId, globalTaskId);
+  assert.equal(inputs.at(-1)?.workspaceId, "ws_resumed_local");
+  await assert.rejects(async () => handlers.get("exec_command")!({
+    workspaceId: "ws_resumed", cmd: `devspace-task cancel ${globalTaskId}`,
+  }, {}), /does not belong/);
+  assert.equal(store.resolveTask(globalTaskId)?.workspaceId, "ws_global", "Recovery must not rebind the old receipt");
   store.bindWorkspace({ workspaceId: "ws_other", nodeId: local.id, localWorkspaceId: "ws_other_local" });
-  await assert.rejects(async () => handlers.get("task_get")!({ workspaceId: "ws_other", taskId: globalTaskId }, {}), /does not belong/);
+  await assert.rejects(async () => handlers.get("task_get")!({ workspaceId: "ws_other", taskId: globalTaskId }, {}), /does not belong to the workspace root/);
+  const differentNode = store.registerRemoteNode({ id: "node_other", platform: local.platform, capabilities: local.capabilities });
+  store.bindWorkspace({ workspaceId: "ws_elsewhere", nodeId: differentNode.id, localWorkspaceId: "ws_elsewhere_local" });
+  await assert.rejects(async () => handlers.get("task_wait")!({ workspaceId: "ws_elsewhere", taskId: globalTaskId }, {}), /does not belong/);
 });
 
 test("MCP mount proxy calls are routed to the node that owns the workspace", async (t) => {

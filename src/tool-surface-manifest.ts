@@ -14,6 +14,7 @@ const TOOL_NAMES: Record<ToolMode, readonly string[]> = {
     "workflow_open",
     "workflow_status",
     "workflow_checkpoint",
+    "workflow_run",
   ],
   codex: [
     "open_workspace",
@@ -34,6 +35,7 @@ const TOOL_NAMES: Record<ToolMode, readonly string[]> = {
     "workflow_open",
     "workflow_status",
     "workflow_checkpoint",
+    "workflow_run",
   ],
 };
 

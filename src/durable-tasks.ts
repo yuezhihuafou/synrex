@@ -510,6 +510,10 @@ export class DurableTaskManager {
     const latest = await this.findTask(taskId);
     if (latest.status !== "working" && latest.status !== "input_required") return;
     if (latest.runnerPid) {
+      // A persisted PID can have been reused since the runner exited. On Linux
+      // require the unique request path in argv before delivering any signal.
+      // Unknown identity leaves the cancellation request pending, never guesses.
+      if (process.platform === "linux" && await this.runnerIdentityMatches(latest) !== true) return;
       if (process.platform !== "win32") {
         try {
           this.killProcess(-latest.runnerPid, "SIGTERM");
@@ -816,12 +820,7 @@ export class DurableTaskManager {
         return false;
       }
       if (process.platform === "linux" && !this.launchOverride) {
-        try {
-          const commandLine = await readFile(`/proc/${state.runnerPid}/cmdline`, "utf8");
-          if (!commandLine.includes(state.runId)) return false;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-        }
+        if (await this.runnerIdentityMatches(state) === false) return false;
       }
       return true;
     }
@@ -834,6 +833,17 @@ export class DurableTaskManager {
 
     const updatedAt = Date.parse(state.lastUpdatedAt);
     return !Number.isFinite(updatedAt) || Date.now() - updatedAt <= TASK_HEARTBEAT_STALE_MS;
+  }
+
+  private async runnerIdentityMatches(state: DurableTaskState): Promise<boolean | undefined> {
+    if (!state.runnerPid) return false;
+    try {
+      const commandLine = await readFile(`/proc/${state.runnerPid}/cmdline`, "utf8");
+      const requestPath = path.join(path.dirname(state.outputPath), "request.json");
+      return commandLine.split("\0").includes(requestPath);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? false : undefined;
+    }
   }
 
   private async findTaskPath(taskId: string): Promise<string> {

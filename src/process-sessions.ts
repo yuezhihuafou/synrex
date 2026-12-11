@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { ProcessRunLogger } from "./compact-runtime/process-run-store.js";
 import { resolveShellCommand, terminateProcessTree } from "./process-platform.js";
@@ -401,8 +402,13 @@ export class ProcessSessionManager {
       kill: (signal = "SIGTERM") => terminateProcessTree(child, signal, detached),
       resize: input.tty ? () => undefined : undefined,
     };
-    child.stdout.on("data", (data: Buffer) => this.append(session, data.toString("utf8")));
-    child.stderr.on("data", (data: Buffer) => this.append(session, data.toString("utf8")));
+    for (const stream of [child.stdout, child.stderr]) {
+      const decoder = new StringDecoder("utf8");
+      stream.on("data", (data: Buffer) => this.append(session, decoder.write(data), data));
+      // Flush an incomplete trailing sequence for display only. The log has
+      // already retained its exact bytes, including non-UTF-8 output.
+      stream.on("end", () => this.append(session, decoder.end(), Buffer.alloc(0)));
+    }
     child.on("error", (error) => this.append(session, `${error.message}\n`));
     child.on("close", (code, signal) => this.finish(session, code ?? undefined, signal ?? undefined));
   }
@@ -448,9 +454,9 @@ export class ProcessSessionManager {
     });
   }
 
-  private append(session: ProcessSession, output: string): void {
-    if (output) session.lastActivityAt = Date.now();
-    session.runLogger.append(output);
+  private append(session: ProcessSession, output: string, raw: string | Buffer = output): void {
+    if (raw.length) session.lastActivityAt = Date.now();
+    session.runLogger.append(raw);
     session.buffer.append(output);
   }
 

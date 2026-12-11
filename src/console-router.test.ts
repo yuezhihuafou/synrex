@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { test } from "node:test";
 import { createConsoleSession, verifyConsoleSession } from "./console-router.js";
 import { registerSynrexConsole } from "./console-router.js";
 import express from "express";
 import type { Server } from "node:http";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DiagnosticTrace } from "./diagnostic-trace.js";
@@ -13,7 +14,99 @@ import { openDatabase } from "./db/client.js";
 import { UsageTrafficRecorder } from "./usage-ledger.js";
 import { readConsoleSnapshot } from "./console-snapshot.js";
 import { CodingWorkflowStore } from "./coding-workflows.js";
+import { WorkflowRuntime } from "./workflow-runtime.js";
+import { DesignCouncilRunner } from "./design-council.js";
 import { lockOAuthEnrollment, getOAuthEnrollmentStatus, recordOAuthEnrollmentGrant, closeOAuthEnrollmentAfterGrant } from "./oauth-enrollment.js";
+import { ToolInvoker } from "./tool-invoker.js";
+import * as z from "zod/v4";
+import { execFileSync } from "node:child_process";
+
+function isolatedFixture(source: string, managed: string) {
+  const git = (...args: string[]) => execFileSync("git", ["-C", source, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "fixture");
+  return async () => {
+    const root = path.join(managed, "worker");
+    git("worktree", "add", "--detach", root, "HEAD");
+    return { id: "ws_console_fixture", root };
+  };
+}
+
+test("delivery routes require owner authentication and same origin before resolving a run", async t => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "delivery-http-"));
+  const app = express(), origin = "https://console.example.test", ownerToken = "delivery-owner";
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, oauth: { ownerToken } } as ServerConfig);
+  const server = await new Promise<Server>(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => { handle.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(stateDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows/runs/wfr_test/delivery`;
+  for (const action of ["preview", "export-patch", "merge", "cleanup"]) {
+    const method = action === "preview" ? "GET" : "POST";
+    assert.equal((await fetch(`${base}/${action}`, { method })).status, 401);
+    assert.equal((await fetch(`${base}/${action}`, { method, headers: {
+      cookie: `rev_console=${createConsoleSession(ownerToken)}`, origin: "https://evil.test", "content-type": "application/json",
+    } })).status, 403);
+  }
+});
+
+test("V2.3 browse, brainstorm dispatch and atomic followup HTTP boundaries", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "console-wave1-"));
+  const root = path.join(stateDir, "repo");
+  await mkdir(path.join(root, "git", "ros"), { recursive: true });
+  await writeFile(path.join(root, "git", ".git"), "gitdir: /never/inspect");
+  await writeFile(path.join(root, "git", "ros", "package.xml"), "<package/>");
+  await symlink(stateDir, path.join(root, "escape"), "dir");
+  let blocked = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const councilRunner = new DesignCouncilRunner({ stateDir, agentExecutor: { async run() {
+    if (blocked) await gate;
+    return { status: "completed", responseText: '{"rootCause":"cause","minimalPlan":"plan","allowedPaths":["src/core.ts"]}' };
+  } } });
+  const runtime = new WorkflowRuntime({ policyPort: defaultGuardedCodingPolicy, stateDir, worktreeRoot: path.join(stateDir, "worktrees"), commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) }, agentExecutor: { run: async () => ({ status: "completed", responseText: "done" }) } });
+  const app = express(), origin = "https://console.example.test", ownerToken = "wave1-secret";
+  const worktreeRoot = path.join(stateDir, "worktrees");
+  await mkdir(worktreeRoot);
+  const openWorkspace = isolatedFixture(root, worktreeRoot);
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, worktreeRoot, allowedRoots: [root], oauth: { ownerToken }, subagents: { enabled: true, instructions: "on-demand", providers: [] } } as unknown as ServerConfig,
+    { councilRunner, workflowRuntime: runtime, openWorkspace, listWorkers: () => [{ id: "codex", enabled: true, available: true }, { id: "claude", enabled: true, available: true }] });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => { release(); await councilRunner.close(); await runtime.close(); handle.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await rm(stateDir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const headers = { cookie: `rev_console=${createConsoleSession(ownerToken)}`, origin, "content-type": "application/json" };
+  const post = (route: string, body: unknown) => fetch(`${base}${route}`, { method: "POST", headers, body: JSON.stringify(body) });
+  assert.equal((await fetch(`${base}/browse`)).status, 401);
+  const browse = await fetch(`${base}/browse`, { headers });
+  assert.equal(browse.status, 200);
+  const listing = await browse.json() as { entries: Array<{ name: string; isGitRepo: boolean; isRos2Pkg: boolean }> };
+  assert.ok(listing.entries.some((e) => e.name === "git" && e.isGitRepo));
+  assert.ok(listing.entries.some((e) => e.name === "ros" && e.isRos2Pkg));
+  for (const outside of [`${root}/../`, path.join(root, "escape")]) assert.equal((await fetch(`${base}/browse?root=${encodeURIComponent(outside)}`, { headers })).status, 403);
+  for (const query of ["root=a&root=b", "depth=nope", "q=a&q=b"]) assert.equal((await fetch(`${base}/browse?${query}`, { headers })).status, 400);
+  const creation = await post("/councils", { scopeMode: "brainstorm", locale: "en", mode: "fast", prompt: "Explore options", participants: ["codex", "claude"] });
+  assert.equal(creation.status, 201);
+  const { council } = await creation.json() as { council: { councilId: string; workspaceRoot: string; scopeMode: string } };
+  assert.equal(council.workspaceRoot, "");
+  assert.equal(council.scopeMode, "brainstorm");
+  await councilRunner.waitForIdle();
+  const id = council.councilId;
+  const missing = await post(`/councils/${id}/dispatch`, {});
+  assert.equal(missing.status, 409);
+  assert.match((await missing.json() as { error: string }).error, /workspaceRoot/);
+  assert.equal((await post(`/councils/${id}/dispatch`, { workspaceRoot: path.join(root, "escape") })).status, 409);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Refine", expectedRound: 99 })).status, 409);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "" })).status, 400);
+  assert.equal((await fetch(`${base}/councils/${id}/followup`, { method: "POST", headers: { ...headers, origin: "https://evil.test" }, body: '{"steeringPrompt":"Refine"}' })).status, 403);
+  assert.equal((await post(`/councils/cnc_${"0".repeat(24)}/followup`, { steeringPrompt: "Refine" })).status, 404);
+  blocked = true;
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Refine", expectedRound: 1, mode: "debate" })).status, 202);
+  assert.equal((await post(`/councils/${id}/followup`, { steeringPrompt: "Again" })).status, 409);
+  release();
+  await councilRunner.waitForIdle();
+  const dispatched = await post(`/councils/${id}/dispatch`, { workspaceRoot: root, requireApproval: true });
+  assert.equal(dispatched.status, 201);
+  const dispatchedBody = await dispatched.json() as { run: { workspaceRoot: string } };
+  assert.equal(dispatchedBody.run.workspaceRoot, path.join(worktreeRoot, "worker"));
+});
 
 test("OAuth enrollment Console actions are owner-only, same-origin and bounded", async t => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-enrollment-"));
@@ -188,4 +281,356 @@ test("owner-only HTTP snapshot exposes usage while unauthenticated clients are r
   assert.equal((await fetch(endpoint,{headers:{cookie:`rev_console=${createConsoleSession(ownerToken)}`}})).status,503);
   await rm(snapshotFile);
   assert.equal((await fetch(endpoint,{headers:{cookie:`rev_console=${createConsoleSession(ownerToken)}`}})).status,503);
+});
+
+test("Command Workbench HTTP endpoints enforce owner auth, CSRF, and execute routed ToolInvoker turns", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-command-"));
+  const invoker = new ToolInvoker();
+  const invoked: Array<Record<string, unknown>> = [];
+  (invoker.registrationTarget.registerTool as unknown as (
+    name: string,
+    def: Record<string, unknown>,
+    handler: (input: Record<string, unknown>) => unknown,
+  ) => void)(
+    "open_host",
+    { description: "Open host session", inputSchema: { node: z.string().optional() } },
+    async (input) => {
+      invoked.push(input);
+      return { content: [{ type: "text", text: "Host ready" }], structuredContent: { workspaceId: "ws_host_1", node: input.node ?? "local" } };
+    },
+  );
+  let turnCalls = 0;
+  const app = express();
+  const ownerToken = "workbench-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, { stateDir, publicBaseUrl: origin, oauth: { ownerToken } } as ServerConfig, {
+    commandRuntime: {
+      executor: invoker,
+      listNodes: () => [{ id: "node_local", alias: "workstation", kind: "local", health: "online", os: "linux" }],
+      systemInstructions: "Test instructions",
+      fetchImpl: async () => {
+        turnCalls += 1;
+        if (turnCalls === 1) {
+          return new Response(JSON.stringify({
+            choices: [{
+              message: {
+                content: "",
+                tool_calls: [{ id: "call_h1", type: "function", function: { name: "open_host", arguments: "{\"node\":\"workstation\"}" } }],
+              },
+            }],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          choices: [{ message: { content: "Host session ws_host_1 is online." } }],
+        }), { status: 200 });
+      },
+    },
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/command`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/config`)).status, 401);
+  const cfg = await (await fetch(`${base}/config`, { headers: { cookie } })).json() as {
+    available: boolean; tools: Array<{ name: string }>; nodes: Array<{ alias?: string }>;
+  };
+  assert.equal(cfg.available, true);
+  assert.equal(cfg.tools[0]?.name, "open_host");
+  assert.equal(cfg.nodes[0]?.alias, "workstation");
+
+  assert.equal((await fetch(`${base}/sessions`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai" }),
+  })).status, 403);
+
+  const created = await (await fetch(`${base}/sessions`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", model: "gpt-4.1", baseUrl: "http://127.0.0.1:11434/v1" }),
+  })).json() as { session: { id: string } };
+  assert.match(created.session.id, /^cmd_[a-f0-9]{16}$/);
+
+  const turnResp = await fetch(`${base}/sessions/${created.session.id}/turns`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Check workstation health" }),
+  });
+  assert.equal(turnResp.status, 200);
+  const turn = await turnResp.json() as { steps: number; newMessages: Array<{ role: string; content: string }> };
+  assert.equal(turn.steps, 2);
+  assert.equal(invoked[0]?.node, "workstation");
+  assert.equal(turn.newMessages.at(-1)?.content, "Host session ws_host_1 is online.");
+
+  // Verify SSE streaming turn endpoint enforces auth/origin and streams ordered SSE frames
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Unauth stream" }),
+  })).status, 401);
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Bad origin stream" }),
+  })).status, 403);
+
+  turnCalls = 0;
+  const streamResp = await fetch(`${base}/sessions/${created.session.id}/turns/stream`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Stream workstation check" }),
+  });
+  assert.equal(streamResp.status, 200);
+  assert.match(streamResp.headers.get("content-type") ?? "", /text\/event-stream/);
+  const rawSse = await streamResp.text();
+  const sseEvents = rawSse
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block.startsWith("data:"))
+    .map((block) => JSON.parse(block.slice(5).trim()) as { type: string });
+  assert.deepEqual(
+    sseEvents.map((e) => e.type),
+    ["user_saved", "step_started", "assistant_message", "tool_started", "tool_finished", "step_started", "assistant_message", "done"],
+  );
+
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}`, {
+    method: "DELETE",
+    headers: { cookie, origin: "https://evil.example.test" },
+  })).status, 403);
+  assert.equal((await fetch(`${base}/sessions/${created.session.id}`, {
+    method: "DELETE",
+    headers: { cookie, origin },
+  })).status, 200);
+});
+
+test("V2.1 Workflow Cockpit endpoints enforce auth/CSRF/allowedRoots and start governed runs", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-wf-"));
+  const allowedRoot = path.join(stateDir, "repo");
+  await mkdir(allowedRoot, { recursive: true });
+  const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
+    stateDir,
+    commandExecutor: {
+      run: async () => ({ exitCode: 0, output: "ok" }),
+    },
+  });
+  const app = express();
+  const ownerToken = "cockpit-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, {
+    stateDir,
+    publicBaseUrl: origin,
+    allowedRoots: [allowedRoot],
+    oauth: { ownerToken },
+    subagents: { enabled: true, instructions: "on-demand", providers: [] },
+  } as unknown as ServerConfig, {
+    workflowRuntime: runtime,
+    nodeAlias: "swy1",
+    listWorkers: () => [
+      { id: "codex", enabled: true, available: true },
+      { id: "antigravity", enabled: true, available: true },
+    ],
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    await runtime.close();
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/config`)).status, 401);
+  const cfg = await (await fetch(`${base}/config`, { headers: { cookie } })).json() as {
+    available: boolean; nodeAlias: string; allowedRoots: string[]; workers: Array<{ id: string }>;
+  };
+  assert.equal(cfg.available, true);
+  assert.equal(cfg.nodeAlias, "swy1");
+  assert.deepEqual(cfg.allowedRoots, [allowedRoot]);
+  assert.equal(cfg.workers.length, 2);
+
+  // Reject wrong origin and outside allowedRoots
+  assert.equal((await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ goal: "Check tests", workspaceRoot: allowedRoot, verifyCommand: "echo ok" }),
+  })).status, 403);
+  assert.equal((await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ goal: "Escape root", workspaceRoot: "/etc", verifyCommand: "echo ok" }),
+  })).status, 400);
+
+  // Start a governed run with verify + L2 approval gate
+  const startedResp = await fetch(`${base}/runs`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      goal: "Verify cockpit pipeline",
+      workspaceRoot: allowedRoot,
+      policy: "direct",
+      verifyCommand: "echo ok",
+      requireApproval: true,
+    }),
+  });
+  assert.equal(startedResp.status, 201);
+  const started = await startedResp.json() as { run: { runId: string; steps: Array<{ kind: string }> } };
+  assert.match(started.run.runId, /^wfr_[a-f0-9]{24}$/);
+  assert.deepEqual(started.run.steps.map((s) => s.kind), ["verify", "approval"]);
+});
+
+test("V2.2 Design Council endpoints enforce auth/CSRF/allowedRoots and dispatch frozen contract into governed run", async (t) => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "synrex-console-council-"));
+  const allowedRoot = path.join(stateDir, "repo");
+  await mkdir(allowedRoot, { recursive: true });
+  const worktreeRoot = path.join(stateDir, "worktrees");
+  await mkdir(worktreeRoot);
+  const openWorkspace = isolatedFixture(allowedRoot, worktreeRoot);
+  const runtime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
+    stateDir,
+    worktreeRoot,
+    commandExecutor: { run: async () => ({ exitCode: 0, output: "ok" }) },
+    agentExecutor: { run: async () => ({ status: "completed", responseText: "Implemented cleanly." }) },
+  });
+  const councilRunner = new DesignCouncilRunner({
+    stateDir,
+    agentExecutor: {
+      async run(req) {
+        assert.equal(req.writeMode, "read_only");
+        if (req.prompt.includes("Round 1 (BLIND")) {
+          return {
+            status: "completed",
+            responseText: JSON.stringify({
+              rootCause: `Cause from ${req.target}`,
+              minimalPlan: `Minimal plan from ${req.target}`,
+              allowedPaths: ["src/core.ts"],
+              risks: ["Minor edge case"],
+              verifyCommand: "echo ok",
+            }),
+          };
+        }
+        return {
+          status: "completed",
+          responseText: JSON.stringify({
+            title: "Tight core fix",
+            goal: "Update src/core.ts with minimal diff",
+            summary: "Both CLIs agreed on src/core.ts.",
+            allowedPaths: ["src/core.ts"],
+            maxDiffFiles: 2,
+            maxDiffLines: 60,
+            verifyCommand: "echo ok",
+            acceptanceCriteria: ["Tests pass"],
+            disagreements: [],
+            recommendedWorker: "codex",
+            recommendedCritic: "antigravity",
+          }),
+        };
+      },
+    },
+  });
+  const app = express();
+  const ownerToken = "council-owner-secret";
+  const origin = "https://console.example.test";
+  const handle = registerSynrexConsole(app, {
+    stateDir,
+    publicBaseUrl: origin,
+    worktreeRoot,
+    allowedRoots: [allowedRoot],
+    oauth: { ownerToken },
+    subagents: { enabled: true, instructions: "on-demand", providers: [] },
+  } as unknown as ServerConfig, {
+    workflowRuntime: runtime,
+    openWorkspace,
+    councilRunner,
+    nodeAlias: "swy1",
+    listWorkers: () => [
+      { id: "codex", enabled: true, available: true },
+      { id: "antigravity", enabled: true, available: true },
+    ],
+  });
+  const server = await new Promise<Server>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
+  t.after(async () => {
+    await councilRunner.close();
+    await runtime.close();
+    handle.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(stateDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/console/api/workflows`;
+  const cookie = `rev_console=${createConsoleSession(ownerToken)}`;
+
+  assert.equal((await fetch(`${base}/councils`)).status, 401);
+  assert.equal((await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Design fix", workspaceRoot: allowedRoot, participants: ["codex", "antigravity"] }),
+  })).status, 403);
+  assert.equal((await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "Escape root", workspaceRoot: "/etc", participants: ["codex"] }),
+  })).status, 400);
+
+  const createdResp = await fetch(`${base}/councils`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      prompt: "Fix core timeout cleanly",
+      workspaceRoot: allowedRoot,
+      participants: ["codex", "antigravity"],
+      mode: "full",
+    }),
+  });
+  assert.equal(createdResp.status, 201);
+  const created = await createdResp.json() as { council: { councilId: string } };
+  assert.match(created.council.councilId, /^cnc_[a-f0-9]{24}$/);
+
+  await councilRunner.waitForIdle();
+  const ready = await (await fetch(`${base}/councils/${created.council.councilId}`, { headers: { cookie } })).json() as {
+    council: { status: string; contract?: { allowedPaths: string[]; maxDiffLines: number } };
+  };
+  assert.equal(ready.council.status, "ready");
+  assert.deepEqual(ready.council.contract?.allowedPaths, ["src/core.ts"]);
+  assert.equal(ready.council.contract?.maxDiffLines, 60);
+
+  // Dispatch frozen contract into a governed run
+  const dispatchResp = await fetch(`${base}/councils/${created.council.councilId}/dispatch`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({
+      allowedPaths: ["src/core.ts", "src/helper.ts"],
+      maxDiffLines: 90,
+      requireApproval: true,
+    }),
+  });
+  assert.equal(dispatchResp.status, 201);
+  const dispatched = await dispatchResp.json() as {
+    run: { runId: string; policy: string; guardrails?: { allowedPaths?: string[]; maxDiffLines?: number } };
+    council: { status: string; dispatchedRunId?: string };
+  };
+  assert.match(dispatched.run.runId, /^wfr_[a-f0-9]{24}$/);
+  assert.equal(dispatched.run.policy, "guarded-coding");
+  assert.deepEqual(dispatched.run.guardrails?.allowedPaths, ["src/core.ts", "src/helper.ts"]);
+  assert.equal(dispatched.run.guardrails?.maxDiffLines, 90);
+  assert.equal(dispatched.council.status, "dispatched");
+  assert.equal(dispatched.council.dispatchedRunId, dispatched.run.runId);
+
+  // Duplicate dispatch returns the same worker.
+  const dupResp = await fetch(`${base}/councils/${created.council.councilId}/dispatch`, {
+    method: "POST",
+    headers: { cookie, origin, "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(dupResp.status, 201);
+  assert.equal((await dupResp.json() as { run: { runId: string } }).run.runId, dispatched.run.runId);
 });

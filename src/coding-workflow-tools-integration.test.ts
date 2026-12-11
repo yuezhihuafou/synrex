@@ -12,6 +12,93 @@ import { LocalAgentEvidenceStore } from "./local-agent-evidence.js";
 import type { ProjectMemoryPort, ProjectMemoryRecall, ProjectMemoryHydration } from "./project-memory-port.js";
 import type { McpRegistrationTarget } from "./mcp-modern-server.js";
 import type { WorkspaceRegistry } from "./workspaces.js";
+import { WorkflowRuntime } from "./workflow-runtime.js";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
+import type { ServerConfig } from "./config.js";
+import { DesignCouncilRunner } from "./design-council.js";
+import { createWorkspaceStoreResult, closeWorkspaceStoreResult } from "./workspace-store.js";
+
+test("MCP preset Council dispatch completes through human approval and shared patch export", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "wave1-mcp-loop-")), source = join(dir, "source"), managed = join(dir, "trees"), root = join(managed, "worker"), stateDir = join(dir, "state");
+  mkdirSync(source); mkdirSync(managed);
+  const git = (...args: string[]) => execFileSync("git", ["-C", source, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q"); git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "fixture");
+  let workerCalls = 0, opens = 0;
+  const runtime = new WorkflowRuntime({ stateDir, worktreeRoot: managed, policyPort: defaultGuardedCodingPolicy,
+    commandExecutor: { run: async request => { assert.equal(request.sandboxProfile, "none"); return { exitCode: 0, output: "verified" }; } },
+    agentExecutor: { run: async request => {
+      if (request.target === "codex") { workerCalls++; writeFileSync(join(root, "out.txt"), "delivered\n"); return { status: "completed", responseText: "Done" }; }
+      return { status: "completed", responseText: '{"decision":"PASS","summary":"Verified","findings":[]}' };
+    } } });
+  const councilRunner = new DesignCouncilRunner({ stateDir, agentExecutor: { run: async () => ({
+    status: "completed", responseText: '{"rootCause":"Missing output","minimalPlan":"Write out.txt","allowedPaths":["out.txt"],"verifyCommand":"echo ok"}',
+  }) } });
+  t.after(async () => { await councilRunner.close(); await runtime.close(); rmSync(dir, { recursive: true, force: true }); });
+  const registry = {
+    getWorkspace: async (id: string) => ({ id, root: id === "ws_source" ? source : root, sourceRoot: source }),
+    openWorkspace: async () => {
+      opens++; git("worktree", "add", "--detach", root, "HEAD");
+      const store = createWorkspaceStoreResult(stateDir).unwrap();
+      store.createSession({ id: "ws_worker", root, sourceRoot: source, mode: "worktree", managed: true });
+      closeWorkspaceStoreResult(store).unwrap();
+      return { workspace: { id: "ws_worker", root, sourceRoot: source } };
+    },
+  } as unknown as WorkspaceRegistry;
+  const handlers = new Map<string, Handler>();
+  const server = { registerTool: (name: string, _metadata: unknown, handler: Handler) => handlers.set(name, handler) } as unknown as McpRegistrationTarget;
+  const config = { stateDir, worktreeRoot: managed, allowedRoots: [source], publicBaseUrl: "https://owner.test", subagents: { enabled: false, instructions: "on-demand", providers: [] } } as unknown as ServerConfig;
+  registerCodingWorkflowTools({ server, workspaces: registry, stateDir, config, workflowRuntime: runtime, councilRunner });
+  const call = handlers.get("workflow_run")!;
+  const created = await call({ workspaceId: "ws_source", action: "start", preset: "vibe-pro", payload: { goal: "Write out.txt", budget: { maxReworkRounds: 4 } } });
+  const councilId = created.structuredContent.council.councilId;
+  assert.equal(created.structuredContent.consoleUrl, "https://owner.test/console?council=" + councilId);
+  await councilRunner.waitForIdle();
+  const dispatched = await call({ workspaceId: "ws_source", action: "council_dispatch", payload: { councilId, expectedRound: 1 } });
+  const runId = dispatched.structuredContent.runId;
+  assert.equal(dispatched.structuredContent.workspaceId, "ws_worker");
+  assert.equal(dispatched.structuredContent.run.budget.maxReworkRounds, 4);
+  const duplicate = await call({ workspaceId: "ws_source", action: "start", payload: { councilId } });
+  assert.equal(duplicate.structuredContent.runId, runId);
+  assert.equal(opens, 1);
+  assert.equal((await runtime.waitForSettled(runId)).pendingApproval?.tier, "L2");
+  const refused = await call({ workspaceId: "ws_worker", action: "approve", runId });
+  assert.equal(refused.structuredContent.code, "APPROVAL_REQUIRES_HUMAN_CONSOLE");
+  runtime.approveRun(runId, "approve", "human_console");
+  assert.equal((await runtime.waitForSettled(runId)).status, "completed");
+  const status = await call({ workspaceId: "ws_worker", action: "status", runId });
+  assert.equal(status.structuredContent.consoleUrl, "https://owner.test/console?run=" + runId);
+  const preview = await call({ workspaceId: "ws_worker", action: "delivery_preview", runId });
+  assert.match(preview.structuredContent.targetRef, /^refs\/heads\//);
+  const patch = await call({ workspaceId: "ws_worker", action: "delivery_export_patch", runId });
+  assert.match(patch.structuredContent.digest, /^[a-f0-9]{64}$/);
+  assert.equal(patch.structuredContent.consoleUrl, status.structuredContent.consoleUrl);
+  assert.equal(workerCalls, 1);
+});
+
+test("MCP fixes approval provenance, returns trusted links, and exposes only preview/export delivery", async t => {
+  const root = mkdtempSync(join(tmpdir(), "wave1-mcp-"));
+  const runtime = new WorkflowRuntime({ stateDir: join(root, "state"), policyPort: defaultGuardedCodingPolicy });
+  t.after(async () => { await runtime.close(); rmSync(root, { recursive: true, force: true }); });
+  const handlers = new Map<string, Handler>(), descriptors = new Map<string, any>();
+  const server = { registerTool: (name: string, metadata: any, handler: Handler) => { handlers.set(name, handler); descriptors.set(name, metadata); } } as unknown as McpRegistrationTarget;
+  registerCodingWorkflowTools({ server, stateDir: join(root, "state"), workflowRuntime: runtime,
+    config: { publicBaseUrl: "https://owner.test/base?token=hidden" } as ServerConfig,
+    workspaces: { getWorkspace: async () => ({ id: "ws_test", root }) } as unknown as WorkspaceRegistry });
+  const actions = descriptors.get("workflow_run").inputSchema.action.options as string[];
+  assert.ok(actions.includes("council_dispatch"));
+  assert.ok(actions.includes("delivery_preview"));
+  assert.ok(actions.includes("delivery_export_patch"));
+  assert.ok(!actions.includes("delivery_merge") && !actions.includes("delivery_cleanup"));
+  const run = runtime.startRun({ workspaceRoot: root, goal: "Approve", acceptanceCriteria: ["approval"], policy: "direct",
+    steps: [{ id: "gate", kind: "approval", governanceTier: "L2" }] });
+  const before = await runtime.waitForSettled(run.runId);
+  const response = await handlers.get("workflow_run")!({ workspaceId: "ws_test", action: "approve", runId: run.runId, payload: { actorSource: "human_console" } });
+  assert.equal(response.structuredContent.code, "APPROVAL_REQUIRES_HUMAN_CONSOLE");
+  assert.equal(response.structuredContent.consoleUrl, "https://owner.test/console?run=" + run.runId);
+  assert.deepEqual(runtime.getRunStatus(run.runId).run, before);
+  const status = await handlers.get("workflow_run")!({ workspaceId: "ws_test", action: "status", runId: run.runId });
+  assert.equal(status.structuredContent.consoleUrl, response.structuredContent.consoleUrl);
+});
 
 type Handler = (args: Record<string, unknown>, extra?: { _meta?: Record<string, unknown> }) => Promise<{
   structuredContent: Record<string, any>;
@@ -23,12 +110,12 @@ test("real workflow tools compose a scoped handoff, historical agent evidence an
   const stateDir = join(root, "state");
   mkdirSync(project);
   try {
-    execFileSync("git", ["init", "-q", project]);
+    execFileSync("git", ["init", "-q", project], { stdio: ["ignore", "pipe", "pipe"] });
     writeFileSync(join(project, "main.ts"), "export const value = 1;\n");
-    execFileSync("git", ["-C", project, "add", "main.ts"]);
+    execFileSync("git", ["-C", project, "add", "main.ts"], { stdio: ["ignore", "pipe", "pipe"] });
     execFileSync("git", ["-C", project, "-c", "user.email=test@example.invalid",
-      "-c", "user.name=Test", "commit", "-qm", "fixture"]);
-    const head = execFileSync("git", ["-C", project, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+      "-c", "user.name=Test", "commit", "-qm", "fixture"], { stdio: ["ignore", "pipe", "pipe"] });
+    const head = execFileSync("git", ["-C", project, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
     const agentStore = new LocalAgentStore(stateDir);
     const agent = agentStore.create({

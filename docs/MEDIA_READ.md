@@ -49,37 +49,34 @@ times may use different clocks. The GPT host performs semantic interpretation.
 No long-running vision daemon, separate agent, new database, or self-waking
 ChatGPT loop was added.
 
-### Gateway reading the swy1 RealSense without ROS2 on gateway
+### Reading a remote ROS2 container over SSH without local `rclpy`
 
-The gateway runtime can stream its read-only Python subscriber through the
-existing SSH connection into the running `ur5_ros2_humble_dev` container on
-swy1. Configure **only gateway's** Synrex service with:
+An execution node without local ROS2 Python packages can stream the read-only
+Python subscriber over an existing SSH connection into a running ROS2 container
+on another host. Configure that node's Synrex service with **both** variables:
 
 ```
-SYNREX_ROS_SNAPSHOT_SSH_TARGET=<ssh-user>@<trusted-swy1-host>
-SYNREX_ROS_SNAPSHOT_CONTAINER=ur5_ros2_humble_dev
+SYNREX_ROS_SNAPSHOT_SSH_TARGET=<ssh-user>@<trusted-ros-host>
+SYNREX_ROS_SNAPSHOT_CONTAINER=<running-ros2-container-name>
 ```
 
-The SSH target/container are operator-side settings, never provided through
-the model-facing tool. There is no remote file upload, daemon, service restart,
-sensor configuration change, or ROS publisher. Each call creates one bounded
-subscriber in the already-running container and streams the JPEG/metadata back
-over SSH stdin/stdout. The subscriber sources the ROS Humble environment,
-uses sensor-data QoS, and exits after one image or a short timeout.
+The SSH target and container name are operator-side settings, never provided
+through the model-facing tool. There is no remote file upload, daemon, service
+restart, sensor configuration change, or ROS publisher. Each call creates one
+bounded subscriber in the already-running container and streams the JPEG and
+metadata back over SSH stdin/stdout. The subscriber sources the ROS Humble
+environment, uses sensor-data QoS, and exits after one image or a short timeout.
 
-Verified image topic on swy1 (2026-10-23):
-`/camera/wrist_camera/depth/image_rect_raw` (`sensor_msgs/msg/Image`, 16UC1,
-frame `wrist_camera_depth_optical_frame`). The depth image is mapped to a
-**relative-depth pseudocolor visualization** using the 2nd/98th percentile
-of positive finite pixels; its color scale is *not calibrated in meters*.
-Original encoding, timestamp and frame identity are preserved in metadata.
-An RGB image topic was not observed during inspection. Do not infer camera
-motion or base-frame coordinates from the depth image without image-time TF.
+Depth images (e.g. `16UC1` `sensor_msgs/msg/Image`) are mapped to a
+**relative-depth pseudocolor visualization** using the 2nd/98th percentile of
+positive finite pixels; the color scale is *not calibrated in meters*. Original
+encoding, timestamp, and frame identity are preserved in metadata. Do not infer
+camera motion or base-frame coordinates from a depth image without image-time TF.
 
-The legacy swy1 MCP coordinator can route a path such as
-`ros2:///camera/wrist_camera/depth/image_rect_raw` to the gateway workspace;
-`rosTopic` is optional on newer tool schemas. Remote subscription requires
-the preexisting passwordless SSH identity and Docker permissions on swy1.
+Coordinators can also route a path such as
+`ros2:///camera/depth/image_rect_raw` to a peer workspace; `rosTopic` is
+optional on newer tool schemas. Remote subscription requires preexisting
+passwordless SSH access and container exec permissions on the target host.
 
 Video inspection limits: input ≤ 512 MiB, each encoded frame ≤ 120,000 bytes,
 aggregate frames ≤ 180,000 bytes (before base64), longest edge ≤ 768 px,

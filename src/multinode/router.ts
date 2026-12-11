@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { ControlPlaneStore, WorkspaceRoute } from "./store.js";
 import { assertNodeProtocolCompatible } from "./protocol.js";
 import { traceStage } from "../trace-stages.js";
+import { rewriteResultIdentities, rewriteResultIdentity } from "./result-identities.js";
 
 export interface NodeToolCall {
   name: string;
@@ -72,7 +73,7 @@ export class MultiNodeRouter {
     const existing = this.store.findWorkspaceByLocal(node.id, localWorkspaceId);
     const workspaceId = existing?.workspaceId ?? createGlobalWorkspaceId();
     if (!existing) this.store.bindWorkspace({ workspaceId, nodeId: node.id, localWorkspaceId });
-    let rewritten = rewriteOpaqueId(result, localWorkspaceId, workspaceId);
+    const taskIdentities = new Map<string, string>();
     // A fresh GPT conversation needs routable IDs for tasks that are still
     // running, not just unacknowledged terminal notifications. Both lists are
     // owner-verified by the peer's open_workspace implementation.
@@ -87,9 +88,10 @@ export class MultiNodeRouter {
           localTaskId,
         });
       }
-      rewritten = rewriteOpaqueId(rewritten, localTaskId, taskId);
+      this.store.grantTaskWorkspace(taskId, workspaceId, node.id);
+      taskIdentities.set(localTaskId, taskId);
     }
-    return rewritten;
+    return rewriteResultIdentities(result, { workspaceId: new Map([[localWorkspaceId, workspaceId]]), taskId: taskIdentities });
   }
 
   async callWorkspaceTool(input: NodeToolCall & { workspaceId: string }): Promise<NodeToolResult> {
@@ -112,7 +114,7 @@ export class MultiNodeRouter {
       arguments: { ...input.arguments, workspaceId: route.localWorkspaceId },
       meta: input.meta,
     });
-    return rewriteOpaqueId(result, route.localWorkspaceId, input.workspaceId);
+    return rewriteResultIdentity(result, "workspaceId", route.localWorkspaceId, input.workspaceId);
   }
 
   requireWorkspace(workspaceId: string): WorkspaceRoute {
@@ -159,7 +161,8 @@ function readWorkspaceId(result: NodeToolResult): string {
   return workspaceId;
 }
 
-function readRecoverableTaskIds(result: NodeToolResult): string[] {
+export function readRecoverableTaskIds(result: NodeToolResult): string[] {
+  if (result.isError === true) return [];
   const structured = result.structuredContent;
   if (!structured || typeof structured !== "object" || Array.isArray(structured)) return [];
   const fields = structured as Record<string, unknown>;
@@ -170,18 +173,8 @@ function readRecoverableTaskIds(result: NodeToolResult): string[] {
     for (const item of items) {
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
       const taskId = (item as Record<string, unknown>).taskId;
-      if (typeof taskId === "string" && /^task_(?:[a-f0-9]{16}|[a-f0-9]{32})$/i.test(taskId)) ids.add(taskId);
+      if (typeof taskId === "string" && /^task_(?:[a-f0-9]{16}|[a-f0-9]{32}|[a-f0-9-]{36})$/i.test(taskId)) ids.add(taskId);
     }
   }
   return [...ids];
-}
-
-function rewriteOpaqueId<T>(value: T, from: string, to: string): T {
-  if (typeof value === "string") return value.replaceAll(from, to) as T;
-  if (Array.isArray(value)) return value.map((item) => rewriteOpaqueId(item, from, to)) as T;
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .map(([key, nested]) => [key, rewriteOpaqueId(nested, from, to)]),
-  ) as T;
 }

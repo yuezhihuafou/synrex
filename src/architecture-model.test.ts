@@ -3,8 +3,77 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { ArchitectureModelManager } from "./architecture-model.js";
 import { SerenaSemanticManager } from "./serena-semantic.js";
+
+test("repository layering rules precisely reject runtime implementation and workflow type back edges", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "synrex-layer-rules-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "src"), { recursive: true });
+  const intent = JSON.parse(await readFile(new URL("../.devspace-architecture.json", import.meta.url), "utf8"));
+  const pairs = [
+    ["workflow-dispatch", "console-router"],
+    ["workflow-dispatch", "coding-workflow-tools"],
+    ["workflow-presets", "workflow-runtime"],
+    ["workflow-runtime", "guarded-coding"],
+    ["goal-continuity", "coding-workflows"],
+    ["local-agent-profiles", "config"],
+    ["execution-events", "server"],
+    ["execution-events", "console-router"],
+    ["execution-events", "workflow-runtime"],
+    ["execution-events", "design-council"],
+    ["execution-events", "guarded-coding"],
+  ];
+  for (const [source, target] of pairs) {
+    assert.ok(intent.policies.dependencyRules.some((rule: { from: string; to: string }) =>
+      rule.from === `src/${source}.ts` && rule.to === `src/${target}.ts`));
+    await writeFile(join(root, "src", `${source}.ts`), "export const value = 1;\n");
+    await writeFile(join(root, "src", `${target}.ts`), "export const value = 1;\n");
+  }
+  await writeFile(join(root, ".devspace-architecture.json"), JSON.stringify(intent));
+  const manager = new ArchitectureModelManager();
+  await manager.initialize(root);
+  assert.equal((await manager.conformance(root)).filter(i => i.code === "forbidden-dependency").length, 0);
+  for (const [index, [source, target]] of pairs.entries()) {
+    const file = join(root, "src", `${source}.ts`);
+    const current = await readFile(file, "utf8");
+    await writeFile(file, `${current}\nimport type * as dependency${index} from "./${target}.js";\n`);
+  }
+  const violations = (await manager.conformance(root)).filter(i => i.code === "forbidden-dependency");
+  assert.equal(violations.length, pairs.length);
+  for (const [source, target] of pairs) {
+    assert.ok(violations.some(i => i.moduleId === `file:src/${source}`
+      && i.message === `src/${source}.ts -> src/${target}.ts violates src/${source}.ts -> src/${target}.ts.`));
+  }
+});
+
+test("real repository layer rules match sources and have no forbidden dependencies", async () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const intent = JSON.parse(await readFile(join(root, ".devspace-architecture.json"), "utf8"));
+  assert.equal(intent.policies.acyclic, true);
+  const issues = await new ArchitectureModelManager().conformance(root);
+  assert.deepEqual(issues, []);
+});
+
+test("acyclic policy blocks a newly introduced dependency cycle", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "synrex-acyclic-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src/a.ts"), 'import { b } from "./b.js"; export const a = b;');
+  await writeFile(join(root, "src/b.ts"), 'export const b = 1;');
+  const manager = new ArchitectureModelManager();
+  await manager.initialize(root);
+  const change = await manager.openChange(root, "Require acyclic dependencies", [], {
+    architectureChange: true, rationale: "Prevent future dependency cycles.",
+  });
+  await manager.updatePolicy(root, change.id, { acyclic: true });
+  await manager.closeChange(root, change.id);
+  await writeFile(join(root, "src/b.ts"), 'import { a } from "./a.js"; export const b = a;');
+  assert.ok((await manager.conformance(root)).some(i => i.code === "dependency-cycle" && i.severity === "error"));
+  const invalid = await manager.openChange(root, "Try freezing cycle", ["src/b.ts"]);
+  await assert.rejects(manager.closeChange(root, invalid.id), /Architecture freeze failed/);
+});
 
 test("architecture model refreshes code facts while preserving durable annotations", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "devspace-architecture-"));

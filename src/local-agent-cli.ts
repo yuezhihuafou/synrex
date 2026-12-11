@@ -168,20 +168,38 @@ async function executeCliAgent(
   let truncated = false;
   let exitCode: number | null = null;
   try {
+    input.signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const child = spawn(plan.command, plan.args, {
         cwd: input.workspaceRoot, env: plan.env,
         stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+        detached: process.platform !== "win32",
       });
       children.add(child);
+      let force: NodeJS.Timeout | undefined;
+      const kill = (signal: NodeJS.Signals) => {
+        try {
+          if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
+          else child.kill(signal);
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+      };
+      const abort = () => {
+        kill("SIGTERM");
+        force ??= setTimeout(() => kill("SIGKILL"), 1_000);
+      };
+      input.signal?.addEventListener("abort", abort, { once: true });
+      if (input.signal?.aborted) abort();
       let lineBuffer = "";
       const deadline = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGTERM");
-        const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
-        force.unref();
+        abort();
       }, spec.timeoutMs ?? 190_000);
-      const finish = () => { clearTimeout(deadline); children.delete(child); };
+      const finish = () => {
+        clearTimeout(deadline); clearTimeout(force);
+        input.signal?.removeEventListener("abort", abort);
+        if (input.signal?.aborted || timedOut) kill("SIGKILL");
+        children.delete(child);
+      };
       child.stdout?.on("data", (chunk: Buffer) => {
         outputBytes += chunk.length;
         if (outputBytes > MAX_OUTPUT_BYTES) {

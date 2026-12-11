@@ -10,8 +10,8 @@ const SNAPSHOT_SCRIPT = fileURLToPath(new URL("../scripts/ros2-image-snapshot.py
 const SSH_TARGET = /^(?:[a-zA-Z_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.:-]*$/;
 const CONTAINER_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}$/;
 
-/** Run a bounded one-shot ROS subscriber inside the preexisting ROS2 container.
- * The Python script is piped through SSH stdin, never copied to swy1. */
+/** Run a bounded one-shot ROS subscriber inside the configured ROS2 container.
+ * The Python script is piped through SSH stdin, never copied to the remote host. */
 async function remoteRosSnapshot(topic: string, target: string, container: string): Promise<string> {
   if (!SSH_TARGET.test(target) || !CONTAINER_NAME.test(container)) {
     throw new Error("Invalid configured ROS2 SSH target or container name.");
@@ -74,11 +74,14 @@ export async function readRosImage(topic: string, options: {
   }
   const python = options.python ?? process.env.SYNREX_ROS_PYTHON ?? "python3";
   const sshTarget = process.env.SYNREX_ROS_SNAPSHOT_SSH_TARGET;
+  const sshContainer = process.env.SYNREX_ROS_SNAPSHOT_CONTAINER;
+  if (sshTarget && !options.runPython && !sshContainer) {
+    throw new Error("SYNREX_ROS_SNAPSHOT_CONTAINER must be set when SYNREX_ROS_SNAPSHOT_SSH_TARGET is configured.");
+  }
   let parsed: Record<string, unknown>;
   try {
     const stdout = sshTarget && !options.runPython
-      ? await (options.remoteSnapshot ?? remoteRosSnapshot)(topic, sshTarget,
-        process.env.SYNREX_ROS_SNAPSHOT_CONTAINER ?? "ur5_ros2_humble_dev")
+      ? await (options.remoteSnapshot ?? remoteRosSnapshot)(topic, sshTarget, sshContainer!)
       : (await (options.runPython ?? run)(python,
         [SNAPSHOT_SCRIPT, topic, "--timeout", "6"],
         { timeout: 14_000, maxBuffer: 850_000, encoding: "utf8" })).stdout;

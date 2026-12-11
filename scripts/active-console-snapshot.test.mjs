@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveActiveConsoleRelease } from "../deploy/observability/active-console-snapshot.mjs";
 
 test("Console collector follows only the active, immutable release identity", (t) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "synrex-console-release-"));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "synrex-console-release-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const sha = "b".repeat(40), fingerprint = "stable-build";
   const release = path.join(root, "synrex-main-" + sha.slice(0, 12));

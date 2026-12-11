@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodingWorkflowStore } from "./coding-workflows.js";
@@ -12,7 +12,7 @@ const git = (root: string, ...args: string[]) =>
   execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 
 test("context packs are bounded, content addressed, scoped and incrementally cached", async () => {
-  const temp = mkdtempSync(join(tmpdir(), "synrex-context-pack-test-"));
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "synrex-context-pack-test-")));
   const repo = join(temp, "repo");
   const state = join(temp, "state");
   mkdirSync(repo);

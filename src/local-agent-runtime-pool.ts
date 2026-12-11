@@ -55,6 +55,33 @@ export interface LocalAgentRuntimePoolOptions {
  * begins, so a new caller can never race with a closing runtime.
  */
 export class LocalAgentRuntimePool {
+  async archiveSession(driver: LocalAgentDriver, context: LocalAgentRuntimeContext) {
+    if (this.closing) return { archived: false, supported: false, note: "Runtime pool closed." };
+    const acquired = await this.acquire(driver, context);
+    if (acquired.isErr()) return { archived: false, supported: true, note: acquired.error.message };
+    const entry = acquired.value;
+    this.clearIdleTimer(entry);
+    entry.activeRuns++;
+    let session: SessionEntry | undefined;
+    try {
+      await entry.sessions.get(context.providerSessionId!)?.releasePromise;
+      const existing = entry.sessions.get(context.providerSessionId!);
+      if (existing?.activeRuns) return { archived: false, supported: true, note: "Provider session still active." };
+      session = existing;
+      if (session) session.activeRuns++;
+      return await entry.runtime?.archiveSession?.(context.providerSessionId!)
+        ?? { archived: false, supported: false };
+    } finally {
+      if (session) session.activeRuns--;
+      entry.activeRuns--;
+      entry.lastUsedAt = this.now();
+      if (entry.activeRuns === 0) {
+        for (const resolve of entry.activeRunWaiters) resolve();
+        entry.activeRunWaiters.clear();
+        this.scheduleIdleClose(entry);
+      }
+    }
+  }
   private readonly entries = new Map<string, RuntimeEntry>();
   private readonly now: () => number;
   private readonly logger?: LocalAgentRuntimePoolLogger;
@@ -137,6 +164,7 @@ export class LocalAgentRuntimePool {
     try {
       const inputReservationError = await reserveSession(input.providerSessionId ?? "");
       if (inputReservationError) return Result.err(inputReservationError);
+      input.signal?.throwIfAborted();
       const result = await runtime.run(input, callbacks);
       if (result.isErr()) {
         if (!runtime.isAlive()) {

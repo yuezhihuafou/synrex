@@ -1,8 +1,7 @@
 {
   "name": "synrex",
-  "version": "0.4.6",
-  "private": true,
-  "description": "Synrex: self-hosted, GPT-first coding and execution with durable tasks, compact context, multi-host workspaces, and architecture governance.",
+  "version": "0.5.0",
+  "description": "Synrex: self-hosted personal multi-host AI execution mesh and BYO-API command workbench over MCP.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yuezhihuafou/synrex.git"
@@ -42,7 +41,7 @@
   ],
   "scripts": {
     "clean": "node -e \"for(const p of ['dist','dist-console','dist-console-server'])require('node:fs').rmSync(p, { recursive: true, force: true })\"",
-    "build": "pnpm clean && pnpm build:app && pnpm build:console && tsc -p tsconfig.build.json && tsx scripts/write-build-info.ts",
+    "build": "pnpm clean && pnpm build:app && pnpm build:console && tsc -p tsconfig.build.json && node --import tsx scripts/write-build-info.ts",
     "build:app": "vite build",
     "build:console": "vite build --config vite.console.config.ts && vite build --config vite.console-server.config.ts",
     "dev": "tsx scripts/dev.ts",
@@ -50,6 +49,7 @@
     "dev:reset": "tsx scripts/dev-state.ts reset",
     "deploy:live": "node -e \"console.error('Unsafe mutable deployment disabled. Promote a tested immutable Synrex release through deploy/activate-owner-release.sh after backup and release verification.'); process.exit(1)\"",
     "release:source-check": "tsx scripts/check-release-source.ts",
+    "verify:release": "node scripts/probe-stable-ingress.mjs . && node --import tsx scripts/probe-reliable-release.ts .",
     "postinstall": "node scripts/fix-node-pty-permissions.mjs",
     "prepack": "pnpm build",
     "schema:config": "tsx scripts/generate-config-schema.ts",
@@ -125,19 +125,19 @@
     "ip-address": "10.7.6",
     "brace-expansion": "5.0.13",
     "undici": "8.12.4",
-    "node-forge": "1.4.3",
+    "node-forge": "1.4.4",
     "body-parser": "2.4.0",
     "hono": "4.13.16",
     "@hono/node-server": "2.1.6",
     "qs": "6.16.1",
-    "fast-xml-parser": "5.12.0",
+    "fast-xml-parser": "5.12.1",
     "glob": "14.0.2",
-    "minimatch": "11.0.1",
+    "minimatch": "11.0.8",
     "zod": "$zod",
     "@modelcontextprotocol/sdk": "$@modelcontextprotocol/sdk",
     "@modelcontextprotocol/node": "$@modelcontextprotocol/node",
     "@modelcontextprotocol/server": "$@modelcontextprotocol/server",
-    "ws": "8.21.0"
+    "ws": "8.23.0"
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"

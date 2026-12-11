@@ -16,6 +16,8 @@ import { LOCAL_AGENT_DAEMON_PROTOCOL_VERSION } from "./local-agent-daemon-lifecy
 export type LocalAgentDaemonMethod =
   | "hello"
   | "agent.start"
+  | "agent.cancel"
+  | "agent.archive"
   | "agent.continue"
   | "agent.get"
   | "agent.list"
@@ -28,6 +30,8 @@ export type LocalAgentDaemonMethod =
 export type LocalAgentDaemonRequest =
   | AgentDaemonRequestBase<"hello", Record<string, never>>
   | AgentDaemonRequestBase<"agent.start", StartLocalAgentInput>
+  | AgentDaemonRequestBase<"agent.archive", { id: string; scope: LocalAgentWorkspaceScope }>
+  | AgentDaemonRequestBase<"agent.cancel", { id: string; scope: LocalAgentWorkspaceScope; reason?: string }>
   | AgentDaemonRequestBase<"agent.continue", { id: string; prompt: string; scope: LocalAgentWorkspaceScope; overrides?: RunOverrides }>
   | AgentDaemonRequestBase<"agent.get", {
       id: string; scope: LocalAgentWorkspaceScope;
@@ -104,6 +108,18 @@ export function decodeLocalAgentDaemonRequest(value: unknown): LocalAgentDaemonR
   const params = record?.params;
 
   switch (method) {
+    case "agent.archive": {
+      const p = asRecord(params);
+      return { requestId, protocolVersion, authToken, method, params: {
+        id: requiredString(p?.id, "id"), scope: decodeWorkspaceScope(p?.scope),
+      } };
+    }
+    case "agent.cancel": {
+      const p = asRecord(params);
+      return { requestId, protocolVersion, authToken, method, params: {
+        id: requiredString(p?.id, "id"), scope: decodeWorkspaceScope(p?.scope), reason: optionalString(p?.reason),
+      } };
+    }
     case "hello":
     case "daemon.status":
     case "daemon.stop":
@@ -310,7 +326,11 @@ function decodeEmptyParams(value: unknown): Record<string, never> {
 
 function decodeStartInput(value: unknown): StartLocalAgentInput {
   const record = asRecord(value);
+  if (record?.ephemeral !== undefined && typeof record.ephemeral !== "boolean") {
+    throw new LocalAgentDaemonProtocolError("INVALID_PARAMS", "ephemeral must be a boolean");
+  }
   return {
+    ephemeral: record?.ephemeral as boolean | undefined,
     target: requiredString(record?.target, "target"),
     prompt: requiredContentString(record?.prompt, "prompt"),
     workspaceRoot: requiredString(record?.workspaceRoot, "workspaceRoot"),

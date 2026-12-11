@@ -5,7 +5,7 @@ export const ANTIGRAVITY_CLI_SPEC: CliAgentSpec = {
   command: "agy",
   args: [
     "--mode", "accept-edits", "--dangerously-skip-permissions",
-    "--output-format", "stream-json", "--print-timeout", "180s",
+    "--output-format", "stream-json", "--print-timeout", "300s",
   ],
   outputFormat: "stream-json",
   modelFlag: "--model",
@@ -20,7 +20,7 @@ export const ANTIGRAVITY_CLI_SPEC: CliAgentSpec = {
   deniedActionsField: "denied_actions",
   usageField: "usage",
   isolation: "antigravity",
-  timeoutMs: 190_000,
+  timeoutMs: 315_000,
 };
 
 /** Backward-compatible built-in AGY target, now using the generic CLI driver. */
@@ -29,7 +29,7 @@ export class AntigravityLocalAgentDriver extends GenericCliAgentDriver {
     super("antigravity", {
       ...ANTIGRAVITY_CLI_SPEC,
       command: env.ANTIGRAVITY_COMMAND ?? "agy",
-      defaultModel: env.ANTIGRAVITY_MODEL ?? "gemini-3.8-flash-medium",
+      defaultModel: env.ANTIGRAVITY_MODEL ?? "Gemini 4 Carbon (Medium)",
     }, env, stateDir);
   }
 }

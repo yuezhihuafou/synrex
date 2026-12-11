@@ -206,8 +206,10 @@ assert.equal(await readFile(join(overwriteRoot, "duplicate.txt"), "utf8"), "new 
 const concurrentRoot = await mkdtemp(join(tmpdir(), "devspace-apply-patch-conflict-"));
 await writeFile(join(concurrentRoot, "first.txt"), "before\n");
 await writeFile(join(concurrentRoot, "second.txt"), "before\n");
+const concurrentAlias = join(root, "concurrent-alias");
+await symlink(concurrentRoot, concurrentAlias, process.platform === "win32" ? "junction" : "dir");
 await assert.rejects(
-  applyPatch(concurrentRoot, `*** Begin Patch
+  applyPatch(concurrentAlias, `*** Begin Patch
 *** Update File: first.txt
 @@
 -before

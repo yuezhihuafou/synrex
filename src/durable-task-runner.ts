@@ -35,7 +35,7 @@ export interface DurableTaskRequest {
 }
 
 export interface DurableTaskRunnerOptions {
-  writeTaskState?: (taskPath: string, value: DurableTaskState) => Promise<void>;
+  writeTaskState?: (taskPath: string, value: DurableTaskState) => Promise<void | DurableTaskState>;
 }
 
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
@@ -100,7 +100,7 @@ export async function runDurableTask(
   const state = async (
     status: DurableTaskStatus,
     extra: Partial<DurableTaskState> = {},
-  ): Promise<void> => {
+  ): Promise<DurableTaskState> => {
     const now = Date.now();
     const value = {
       schemaVersion: 2,
@@ -126,14 +126,13 @@ export async function runDurableTask(
       ...extra,
     } satisfies DurableTaskState;
     const writeTaskState = options.writeTaskState
-      ?? (async (taskPath: string, next: DurableTaskState): Promise<void> => {
-        await commitDurableTaskState(taskPath, next);
-      });
+      ?? commitDurableTaskState;
     const writeAttempt = stateWriteChain
       .catch(() => undefined)
-      .then(() => writeTaskState(request.taskPath, value));
-    stateWriteChain = writeAttempt.catch(() => undefined);
-    await writeAttempt;
+      .then(async () => await writeTaskState(request.taskPath, value)
+        ?? JSON.parse(await readFile(request.taskPath, "utf8")) as DurableTaskState);
+    stateWriteChain = writeAttempt.then(() => undefined, () => undefined);
+    return writeAttempt;
   };
 
   const append = (chunk: Buffer): void => {
@@ -211,18 +210,30 @@ export async function runDurableTask(
 
   try {
     if (existsSync(cancelPath)) return cancelBeforeLaunch();
-    await state("working", { statusMessage: "Starting command." });
+    const launchState = await state("working", { statusMessage: "Starting command." });
+    // Reconciliation or launch failure may already have terminalized a queued
+    // task. A refused state transition must also prevent the command's effects.
+    if (launchState.status !== "working") {
+      await endOutput();
+      trace("task_finished", { outcome: "error", errorCategory: "launch_already_terminal", status: launchState.status });
+      return launchState.exitCode ?? launchState.result?.exitCode
+        ?? (launchState.status === "completed" ? 0 : launchState.status === "cancelled" ? 143 : 1);
+    }
     const shell = resolveShellCommand(request.command, process.platform, request.env);
     const { spawn } = await import("node:child_process");
     // The manager may request cancellation while the initial state write awaits I/O.
     // Keep the final check immediately adjacent to the synchronous spawn.
     if (existsSync(cancelPath)) return cancelBeforeLaunch();
-    const child = spawn(shell.executable, shell.args, {
+    const spawnOptions = {
       cwd: request.cwd,
       env: request.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
       windowsHide: true,
-    });
+    };
+    // Let Node pass the raw command string to cmd.exe with its required outer quotes.
+    const child = process.platform === "win32"
+      ? spawn(request.command, { ...spawnOptions, shell: shell.executable })
+      : spawn(shell.executable, shell.args, spawnOptions);
     childPid = child.pid;
     trace("task_spawned", { elapsedMs: Math.max(0, Date.now() - startedAtMs) });
     if (child.stdout) outputSources.push(child.stdout);

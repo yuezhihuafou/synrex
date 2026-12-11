@@ -1,0 +1,30 @@
+services:
+  synrex-demo:
+    build: .
+    container_name: synrex-demo
+    ports:
+      - "127.0.0.1:7676:7676"
+    environment:
+      # Demo-only owner password for local loopback testing. Change before exposing remotely.
+      SYNREX_DEMO_PASSWORD: "${SYNREX_DEMO_PASSWORD:-synrex-demo-local}"
+      # Optional BYO-API keys for the built-in Console Command Workbench:
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - |
+        set -euo pipefail
+        mkdir -p "$$HOME/.config/devspace" "$$HOME/.local/share/devspace"
+        cat > "$$HOME/.config/devspace/config.json" <<EOF
+        {
+          "host": "0.0.0.0",
+          "port": 7676,
+          "publicBaseUrl": "http://127.0.0.1:7676",
+          "allowedRoots": ["/home/synrex/demo-workspace"],
+          "oauth": {
+            "ownerToken": "$${SYNREX_DEMO_PASSWORD}"
+          }
+        }
+        EOF
+        exec node /app/dist/cli.js serve

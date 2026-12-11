@@ -216,35 +216,16 @@ cp -a dist-console "$stage/dist-console"
 cp -a dist-console-server "$stage/dist-console-server"
 cp -a node_modules "$stage/node_modules"
 git archive --format=tar.gz -o "$stage/source-tree.tar.gz" HEAD
-python3 - "$stage" "$release_id" "$backup" "$active_release" <<'PY'
-import datetime,hashlib,json,pathlib,sys
-root,release,backup,previous=pathlib.Path(sys.argv[1]),sys.argv[2],sys.argv[3],sys.argv[4]
-sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
-assets={p.relative_to(root).as_posix():sha(p) for p in root.rglob("*")
-        if p.is_file() and "node_modules" not in p.relative_to(root).parts
-        and p.name not in ("release-manifest.json","source-tree.tar.gz")}
-dist={k:v for k,v in assets.items() if k.startswith("dist/")}
-build=json.loads((root/"dist/build-info.json").read_text())
-manifest={
- "release":release,"sourceRevision":build["revision"],
- "sourceDirty":build["dirty"],"sourceFingerprint":build["sourceFingerprint"],
- "toolSchemaFingerprint":"480084c8df97f7211638",
- "distSha256":hashlib.sha256("".join(f"{k} {v}\n" for k,v in sorted(dist.items())).encode()).hexdigest(),
- "distHashMethod":"sha256 of sorted dist/ relative paths and file SHA-256 digests, newline separated",
- "assets":assets,"previousRelease":pathlib.Path(previous).name,
- "generatedAt":datetime.datetime.now(datetime.timezone.utc).isoformat(),
- "qa":"verified full supported regression, package/ingress/authenticated smoke",
- "qaLog":str(pathlib.Path(backup)/"qa.log")
-}
-(root/"release-manifest.json").write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n")
-print("PROMOTION_PACKAGED",release,"assets",len(assets),"sha",build["revision"][:12])
-PY
 {
   echo '--- isolated actual Core and OAuth/Console smoke ---'
   "$node" scripts/probe-stable-ingress.mjs "$stage" || { echo 'PROMOTION_BLOCKED isolated stable ingress smoke failed' >&2; exit 75; }
-  DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018 pnpm exec tsx scripts/probe-reliable-release.ts "$stage" || { echo 'PROMOTION_BLOCKED isolated authenticated Core smoke failed' >&2; exit 75; }
+  pnpm exec tsx scripts/probe-reliable-release.ts "$stage" | tee "$backup/core-qa.json" || { echo 'PROMOTION_BLOCKED isolated authenticated Core smoke failed' >&2; exit 75; }
 } >>"$log" 2>&1 || {
   echo "PROMOTION_BLOCKED isolated auth/Core smoke failed; see $log" >&2
+  exit 75
+}
+python3 scripts/write-owner-release-manifest.py "$stage" "$release_id" "$backup" "$active_release" || {
+  echo "PROMOTION_BLOCKED staged release manifest failed; see $log" >&2
   exit 75
 }
 python3 "$stage/scripts/synrex-release-provenance.py" --repo "$source_repo" --candidate "$stage" >"$backup/provenance.json" || {

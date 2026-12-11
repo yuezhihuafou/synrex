@@ -50,4 +50,9 @@ test("legacy six-tool host can create, checkpoint and resume through local CLI",
   }), /revision conflict/);
   await assert.rejects(call(["show", id, "--workspace", join(parent, "state")]), /not found/);
   await assert.rejects(call(["list", "--workspace", tmpdir()]), /outside allowed roots/);
+
+  const runsOut = await call(["runs"]);
+  assert.deepEqual(runsOut.runs, []);
+  const leasesOut = await call(["leases"]);
+  assert.deepEqual(leasesOut.leases, []);
 });

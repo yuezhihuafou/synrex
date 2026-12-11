@@ -1,4 +1,4 @@
-import type { CodingWorkflow, WorkflowExecutionEvidence } from "./coding-workflows.js";
+import type { CodingWorkflow, WorkflowExecutionEvidence } from "./coding-workflow-types.js";
 
 export type GoalStatus = "satisfied" | "in_progress" | "blocked" | "unknown";
 export interface GoalContinuity {

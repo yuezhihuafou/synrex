@@ -168,6 +168,32 @@ const mcpServerSchema = z.discriminatedUnion("transport", [
   mcpStreamableHttpServerSchema,
 ]);
 
+const notificationEventSchema = z.enum([
+  "completed",
+  "input_required",
+  "failed",
+  "cancelled",
+]);
+
+const notificationsConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  webhookUrl: z.string().trim().url().refine((value) => {
+    const url = URL.parse(value);
+    return url !== null
+      && !url.username
+      && !url.password
+      && (url.protocol === "https:"
+        || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)));
+  }, "Notification webhook URL must use HTTPS or HTTP on loopback and must not include credentials.").nullable().default(null),
+  timeoutMs: z.number().int().min(1_000).max(30_000).default(8_000),
+  events: z.array(notificationEventSchema).min(1).max(4).default([
+    "completed",
+    "input_required",
+    "failed",
+    "cancelled",
+  ]),
+}).strict().prefault({});
+
 const mcpConfigSchema = z.object({
   servers: z.array(mcpServerSchema).max(16).default([]),
 }).strict().superRefine((value, context) => {
@@ -185,6 +211,20 @@ const mcpConfigSchema = z.object({
 }).prefault({});
 
 export const devspaceConfigSchema = z.object({
+  workflows: z.object({
+    defaultPreset: z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]).optional(),
+    presets: z.partialRecord(z.enum(["vibe-fast", "vibe-pro", "vibe-strict"]), z.object({
+      policy: z.enum(["direct", "guarded-coding", "research-iteration", "custom"]).optional(),
+      councilMode: z.enum(["skip", "fast", "full"]).optional(),
+      participants: z.array(z.string().min(1)).length(2).optional(),
+      workerTarget: z.literal("codex").optional(),
+      criticTarget: z.string().min(1).optional(),
+      sandboxProfile: z.enum(["none", "bwrap-workspace-write"]).optional(),
+      maxAutoRework: z.number().int().min(0).max(20).optional(),
+      requireApproval: z.literal(true).optional(),
+      isolatedWorktree: z.literal(true).optional(),
+    }).strict()).optional(),
+  }).strict().optional(),
   $schema: z.string().url().default(DEVSPACE_CONFIG_SCHEMA_URL),
   configVersion: z.literal(DEVSPACE_CONFIG_VERSION),
   server: serverConfigSchema,
@@ -205,6 +245,7 @@ export const devspaceConfigSchema = z.object({
   logging: loggingConfigSchema,
   oauth: oauthConfigSchema,
   mcp: mcpConfigSchema,
+  notifications: notificationsConfigSchema,
 }).strict();
 
 export type DevspaceConfig = z.output<typeof devspaceConfigSchema>;
@@ -212,6 +253,7 @@ export type DevspaceConfigInput = z.input<typeof devspaceConfigSchema>;
 export type ToolMode = DevspaceConfig["tools"]["mode"];
 export type McpConfig = DevspaceConfig["mcp"];
 export type McpServerConfig = McpConfig["servers"][number];
+export type NotificationsConfig = DevspaceConfig["notifications"];
 
 export function defaultDevspaceConfig(): DevspaceConfig {
   return devspaceConfigSchema.parse({ configVersion: DEVSPACE_CONFIG_VERSION });

@@ -39,7 +39,9 @@ test("Explicit owner restriction denies Codex clients; authenticated Codex is al
   assert.equal(config.allowCodexMcpClients, true);
   const running = createServer({ ...config, allowCodexMcpClients: false });
   const listener = running.app.listen(0, "127.0.0.1");
+  let closeOptIn: (() => Promise<void>) | undefined;
   t.after(async () => {
+    await closeOptIn?.();
     await running.close();
     listener.closeAllConnections();
     await new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
@@ -81,11 +83,11 @@ test("Explicit owner restriction denies Codex clients; authenticated Codex is al
   assert.match(allowedChatgpt.body, /"serverInfo"/);
   const optIn = createServer(config);
   const optInListener = optIn.app.listen(0, "127.0.0.1");
-  t.after(async () => {
+  closeOptIn = async () => {
     await optIn.close();
     optInListener.closeAllConnections();
     await new Promise<void>((resolve, reject) => optInListener.close((error) => error ? reject(error) : resolve()));
-  });
+  };
   await once(optInListener, "listening");
   const optInAddress = optInListener.address();
   assert.ok(optInAddress && typeof optInAddress !== "string");

@@ -5,6 +5,91 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "workflows": {
+      "type": "object",
+      "properties": {
+        "defaultPreset": {
+          "type": "string",
+          "enum": [
+            "vibe-fast",
+            "vibe-pro",
+            "vibe-strict"
+          ]
+        },
+        "presets": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "enum": [
+              "vibe-fast",
+              "vibe-pro",
+              "vibe-strict"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "policy": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "guarded-coding",
+                  "research-iteration",
+                  "custom"
+                ]
+              },
+              "councilMode": {
+                "type": "string",
+                "enum": [
+                  "skip",
+                  "fast",
+                  "full"
+                ]
+              },
+              "participants": {
+                "minItems": 2,
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "workerTarget": {
+                "type": "string",
+                "const": "codex"
+              },
+              "criticTarget": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sandboxProfile": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "bwrap-workspace-write"
+                ]
+              },
+              "maxAutoRework": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "requireApproval": {
+                "type": "boolean",
+                "const": true
+              },
+              "isolatedWorktree": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "$schema": {
       "default": "https://raw.githubusercontent.com/yuezhihuafou/synrex/main/schema/v1/devspace.schema.json",
       "type": "string",
@@ -692,6 +777,55 @@
                 ],
                 "additionalProperties": false
               }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "notifications": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "webhookUrl": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "default": 8000,
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 30000
+        },
+        "events": {
+          "default": [
+            "completed",
+            "input_required",
+            "failed",
+            "cancelled"
+          ],
+          "minItems": 1,
+          "maxItems": 4,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "input_required",
+              "failed",
+              "cancelled"
             ]
           }
         }

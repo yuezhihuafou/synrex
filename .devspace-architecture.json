@@ -1,10 +1,24 @@
 {
   "version": 1,
-  "project": "DevSpace",
+  "project": "Synrex",
   "policies": {
-    "acyclic": false,
+    "acyclic": true,
     "maxDepth": 12,
     "dependencyRules": [
+      { "kind": "forbid_dependency", "from": "src/workflow-console-links.ts", "to": "src/**" },
+      { "kind": "forbid_dependency", "from": "src/workflow-presets.ts", "to": "src/workflow-runtime.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-presets.ts", "to": "src/config*.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/console-router.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/coding-workflow-tools.ts" },
+      { "kind": "forbid_dependency", "from": "src/workflow-dispatch.ts", "to": "src/server.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/console-router.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/coding-workflow-tools.ts" },
+      { "kind": "forbid_dependency", "from": "src/delivery/workflow-delivery-context.ts", "to": "src/server.ts" },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/command-sandbox.ts",
+        "to": "src/**"
+      },
       {
         "kind": "forbid_dependency",
         "from": "src/db/**",
@@ -29,10 +43,408 @@
         "kind": "forbid_dependency",
         "from": "src/workspaces.ts",
         "to": "src/server.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/coding-workflows.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/coding-workflows.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-monitor/peers.ts",
+        "from": "src/console-monitor/types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/local-agent-context-pack.ts",
+        "from": "src/local-agent-evidence.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/tool-surfaces/**",
+        "from": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/workflow-policy-port.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/workflow-policy-port.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/workflow-policy-port.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/workflow-policy-port.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/tool-surfaces/**",
+        "from": "src/workflow-policy-port.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/workflow-runtime-utils.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/workflow-runtime-utils.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/workflow-runtime-utils.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/workflow-runtime-utils.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/tool-surfaces/**",
+        "from": "src/workflow-runtime-utils.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/workflow-task-status.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/workflow-task-status.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/workflow-task-status.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/workflow-task-status.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/tool-surfaces/**",
+        "from": "src/workflow-task-status.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/coding-workflows.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/coding-workflows.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/coding-workflows.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/coding-workflows.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/coding-workflows.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/coding-workflow-types.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/goal-continuity.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/design-council.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/design-council.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/design-council.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/design-council.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/roots.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/ui/**",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/multinode/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/server.ts",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/console-router.ts",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/workflow-runtime.ts",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/design-council.ts",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/guarded-coding.ts",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "to": "src/db/**",
+        "from": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/local-agent-profiles.ts",
+        "to": "src/config.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/server.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/console-router.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/workflow-runtime.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/design-council.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/execution-events.ts",
+        "to": "src/guarded-coding.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/delivery/**",
+        "to": "src/server.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/delivery/**",
+        "to": "src/console-router.ts"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/delivery/**",
+        "to": "src/ui/**"
+      },
+      {
+        "kind": "forbid_dependency",
+        "from": "src/ui/workflow-cockpit/**",
+        "to": "src/delivery/**"
       }
     ]
   },
   "annotations": [
+    {
+      "target": "src/workflow-console-links.ts",
+      "summary": "Leaf module for trusted configured-origin Console URLs and read-only opaque-ID selection.",
+      "contracts": [{ "kind": "note", "text": "Never accept request Host, forwarded headers, credentials or approval parameters as link authority." }],
+      "tags": ["Interface Plane", "security"]
+    },
+    {
+      "target": "src/workflow-presets.ts",
+      "summary": "Thin composition of existing workflow policies, steps and frozen settings; no lifecycle or new state machine.",
+      "contracts": [{ "kind": "note", "text": "Builtins < configured overrides < explicit overrides. Preserve protected gates and isolated worktrees. Legacy calls remain unchanged." }],
+      "tags": ["Orchestration Plane"]
+    },
+    {
+      "target": "src/workflow-dispatch.ts",
+      "summary": "Shared Council dispatch service for Console and MCP with exclusive durable launch intents.",
+      "contracts": [{ "kind": "note", "text": "Verify frozen round/contract, canonical roots and managed Git isolation. Never replay an uncertain launch or fall back to the source checkout." }],
+      "tags": ["Orchestration Plane", "security"]
+    },
+    {
+      "target": "src/delivery/workflow-delivery-context.ts",
+      "summary": "Shared trusted delivery binding and eligibility checks for Console and MCP preview/export.",
+      "contracts": [{ "kind": "note", "text": "Only human_console L2 outcomes bound to the current candidate establish delivery eligibility; historical unproven approvals do not." }],
+      "tags": ["Core Runtime Plane", "security"]
+    },
+    {
+      "target": "src/command-sandbox.ts",
+      "summary": "Execution Fabric leaf: optional fail-closed Linux command sandbox; Node built-ins only.",
+      "contracts": [
+        {
+          "kind": "note",
+          "text": "No dependencies on workflow-runtime, server, console-router, guarded-coding, design-council or UI. Explicit bwrap profiles never fall back to host execution."
+        }
+      ],
+      "tags": [
+        "Execution Fabric",
+        "security"
+      ]
+    },
     {
       "target": "src/architecture-model.ts",
       "summary": "Observed project structure and deterministic architecture-conformance engine.",
@@ -111,11 +523,16 @@
         {
           "kind": "note",
           "text": "MCP mount tools discover and invoke owner-configured external servers using workspace identity; they do not own transport processes or implement their own cross-node routing."
+        },
+        {
+          "kind": "note",
+          "text": "Host Plane: External AI hosts own reasoning and interaction; these adapters expose their boundary, not an in-core host."
         }
       ],
       "tags": [
         "adapter",
-        "mcp"
+        "mcp",
+        "Host Plane"
       ]
     },
     {
@@ -130,6 +547,107 @@
       "tags": [
         "core",
         "workspace"
+      ]
+    },
+    {
+      "target": "src/console-router.ts",
+      "summary": "Interface Plane: Authenticated Web Console /console and HTTP presentation; not Core Runtime.",
+      "contracts": [],
+      "tags": [
+        "Interface Plane"
+      ]
+    },
+    {
+      "target": "src/design-council.ts",
+      "summary": "Orchestration Plane: Read-only deliberation freezes execution contracts.",
+      "contracts": [],
+      "tags": [
+        "Orchestration Plane"
+      ]
+    },
+    {
+      "target": "src/guarded-coding.ts",
+      "summary": "Orchestration Plane: Default policy implements WorkflowPolicyPort for all four policies.",
+      "contracts": [],
+      "tags": [
+        "Orchestration Plane"
+      ]
+    },
+    {
+      "target": "src/workflow-runtime.ts",
+      "summary": "Core Runtime Plane: Owns execution lifecycle, isolation, reset-and-retry, leases and approvals; consumes the policy port.",
+      "contracts": [],
+      "tags": [
+        "Core Runtime Plane"
+      ]
+    },
+    {
+      "target": "src/workflow-policy-port.ts",
+      "summary": "Core Runtime Plane: Pure policy contracts independent of the default implementation.",
+      "contracts": [],
+      "tags": [
+        "Core Runtime Plane"
+      ]
+    },
+    {
+      "target": "src/multinode",
+      "summary": "Execution Fabric: Peer routing across owner-controlled hosts; no upward orchestration dependency.",
+      "contracts": [],
+      "tags": [
+        "Execution Fabric"
+      ]
+    },
+    {
+      "target": "src/local-agent-profiles.ts",
+      "summary": "Narrow structural profile configuration; no dependency on ServerConfig or config.ts.",
+      "contracts": [
+        {
+          "kind": "note",
+          "text": "Keep the configuration graph acyclic, including type imports."
+        }
+      ],
+      "tags": [
+        "Execution Fabric"
+      ]
+    },
+    {
+      "target": "src/execution-events.ts",
+      "summary": "Metadata-only execution observation with bounded independent subscriber queues.",
+      "contracts": [
+        {
+          "kind": "note",
+          "text": "Publish only after durable state commits. No prompts, output or credentials; no dependencies on producers or presentation."
+        }
+      ],
+      "tags": [
+        "Core Runtime Plane"
+      ]
+    },
+    {
+      "target": "src/delivery",
+      "summary": "Core Runtime delivery: canonical isolated worktree preview, durable Patch artifacts, bound L2 fast-forward and conservative single-tree cleanup.",
+      "contracts": [
+        {
+          "kind": "note",
+          "text": "No server/router/UI imports; no force reset, stash, push or deployment. Atomic delivery receipts reject drift and uncertain replay."
+        }
+      ],
+      "tags": [
+        "Core Runtime Plane",
+        "security"
+      ]
+    },
+    {
+      "target": "src/ui/workflow-cockpit",
+      "summary": "Interface Plane: typed views, API access and a single cancellable polling scheduler.",
+      "contracts": [
+        {
+          "kind": "note",
+          "text": "No runtime/delivery implementation imports. Explicit owner L2 binding and delivery status remain visible."
+        }
+      ],
+      "tags": [
+        "Interface Plane"
       ]
     }
   ]

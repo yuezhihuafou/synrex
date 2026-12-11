@@ -4,9 +4,10 @@ import { waitForTaskChange } from "../durable-task-wait.js";
 import { finalBarrierReceipt } from "../task-final-barrier.js";
 import type { DurableTaskView } from "../durable-task-model.js";
 import type { McpRegistrationTarget } from "../mcp-modern-server.js";
-import type { MultiNodeRouter } from "./router.js";
+import { readRecoverableTaskIds, type MultiNodeRouter } from "./router.js";
 import { selectWorkspaceNode, type WorkspacePlacementRule } from "./placement.js";
 import type { ControlPlaneStore } from "./store.js";
+import { rewriteResultIdentities, rewriteResultIdentity } from "./result-identities.js";
 
 type ToolHandler = (input: Record<string, unknown>, extra: Record<string, unknown>) => unknown;
 
@@ -45,9 +46,10 @@ export function withMultiNodeRouting(
             });
             return decorateNodeResult(result, selected, options.store);
           }
-          const result = await Promise.resolve(handler({ path: root }, extra)) as Record<string, unknown>;
+          let result = await Promise.resolve(handler({ path: root }, extra)) as Record<string, unknown>;
           const workspaceId = structuredString(result, "workspaceId");
           if (workspaceId) options.store.bindWorkspace({ workspaceId, nodeId: selected.id, localWorkspaceId: workspaceId });
+          if (workspaceId) result = bindLocalRecoveredTasks(options.store, selected.id, workspaceId, result);
           return decorateNodeResult(result, selected, options.store);
         }
         if (name === "open_workspace") {
@@ -72,7 +74,7 @@ export function withMultiNodeRouting(
             });
             return decorateNodeResult(result, selected, options.store);
           }
-          const result = await Promise.resolve(handler(input, extra)) as Record<string, unknown>;
+          let result = await Promise.resolve(handler(input, extra)) as Record<string, unknown>;
           const workspaceId = structuredString(result, "workspaceId");
           if (workspaceId) {
             options.store.bindWorkspace({
@@ -80,6 +82,7 @@ export function withMultiNodeRouting(
               nodeId: options.localNodeId,
               localWorkspaceId: workspaceId,
             });
+            result = bindLocalRecoveredTasks(options.store, selected.id, workspaceId, result);
           }
           return decorateNodeResult(result, selected, options.store);
         }
@@ -94,7 +97,8 @@ export function withMultiNodeRouting(
           const embeddedTaskId = compatTaskId(name, input);
           const requestedTaskId = typeof input.taskId === "string" ? input.taskId : embeddedTaskId;
           const taskRoute = requestedTaskId ? options.store.resolveTask(requestedTaskId) : undefined;
-          if (taskRoute && (taskRoute.nodeId !== options.localNodeId || taskRoute.workspaceId !== workspaceId)) {
+          if (taskRoute && !options.store.canAccessTask(taskRoute.taskId, workspaceId, options.localNodeId)
+            && !(taskRoute.nodeId === options.localNodeId && isTaskReceiptRead(name, input))) {
             throw new Error(`Task ${requestedTaskId} does not belong to workspace ${workspaceId}.`);
           }
           const localInput: Record<string, unknown> = { ...input, workspaceId: localWorkspaceId };
@@ -103,10 +107,9 @@ export function withMultiNodeRouting(
             else if (embeddedTaskId) localInput.cmd = rewriteCompatTaskCommand(String(input.cmd), embeddedTaskId, taskRoute.localTaskId);
           }
           let result = await Promise.resolve(handler(localInput, extra)) as Record<string, unknown>;
-          result = rewriteOpaqueId(result, localWorkspaceId, workspaceId);
-          if (taskRoute) return rewriteOpaqueId(result, taskRoute.localTaskId, taskRoute.taskId);
-          bindTaskIfPresent(options.store, options.localNodeId, workspaceId, result);
-          return result;
+          result = rewriteResultIdentity(result, "workspaceId", localWorkspaceId, workspaceId);
+          if (taskRoute) return rewriteResultIdentity(result, "taskId", taskRoute.localTaskId, taskRoute.taskId);
+          return bindTaskResult(options.store, options.localNodeId, workspaceId, result, false);
         }
         const embeddedTaskId = compatTaskId(name, input);
         const requestedTaskId = typeof input.taskId === "string"
@@ -115,8 +118,8 @@ export function withMultiNodeRouting(
         const taskRoute = requestedTaskId
           ? options.store.resolveTask(requestedTaskId)
           : undefined;
-        if (taskRoute && (taskRoute.nodeId !== route.nodeId || taskRoute.workspaceId !== workspaceId)) {
-          throw new Error(`Task ${input.taskId} does not belong to workspace ${workspaceId}.`);
+        if (taskRoute && !options.store.canAccessTask(taskRoute.taskId, workspaceId, route.nodeId)) {
+          throw new Error(`Task ${requestedTaskId} does not belong to workspace ${workspaceId}.`);
         }
         const remoteArguments = taskRoute
           ? typeof input.taskId === "string"
@@ -132,7 +135,7 @@ export function withMultiNodeRouting(
                 }
               : input
           : input;
-        // A newer swy1 coordinator may serve an older gateway peer. Only
+        // A newer coordinator may serve an older peer. Only
         // downgrade when the peer explicitly advertises task_get v1 but has
         // not advertised task_wait at all. Never retry/restart the command,
         // and never mask an explicitly incompatible task_wait contract.
@@ -147,10 +150,10 @@ export function withMultiNodeRouting(
             throw new Error("Use read.path or read.files, not both.");
           }
           return readBatch(validateBatchFiles(input.files), async (file) =>
-            rewriteOpaqueId(await options.router.callWorkspaceTool({
+            rewriteResultIdentity(await options.router.callWorkspaceTool({
               workspaceId, name: "read", arguments: { workspaceId, ...file },
               meta: asMeta(extra._meta),
-            }), route.localWorkspaceId, workspaceId),
+            }), "workspaceId", route.localWorkspaceId, workspaceId),
           );
         }
         if (name === "exec_command" && isCompatTaskWait(name, input)) {
@@ -181,7 +184,7 @@ export function withMultiNodeRouting(
               options.router, workspaceId, taskRoute.localTaskId, asMeta(extra._meta), response,
             );
           }
-          return rewriteOpaqueId(response, taskRoute.localTaskId, taskRoute.taskId);
+          return rewriteResultIdentity(response, "taskId", taskRoute.localTaskId, taskRoute.taskId);
         }
         if (name === "task_wait" && input.final === true) {
           if (!taskRoute) throw new Error(`Cannot wait for final task ${requestedTaskId ?? "unknown"}: no verified owner.`);
@@ -207,7 +210,7 @@ export function withMultiNodeRouting(
           response = await appendRemoteFinalBarrier(
             options.router, workspaceId, taskRoute.localTaskId, asMeta(extra._meta), response,
           );
-          return rewriteOpaqueId(response, taskRoute.localTaskId, taskRoute.taskId);
+          return rewriteResultIdentity(response, "taskId", taskRoute.localTaskId, taskRoute.taskId);
         }
         if (name === "task_wait" && contracts && contracts.task_wait === undefined
           && contracts.task_get === 1 && typeof remoteArguments.taskId === "string") {
@@ -216,7 +219,7 @@ export function withMultiNodeRouting(
             typeof input.sinceRevision === "string" ? input.sinceRevision : undefined,
           );
           return taskRoute
-            ? rewriteOpaqueId(response, taskRoute.localTaskId, taskRoute.taskId)
+            ? rewriteResultIdentity(response, "taskId", taskRoute.localTaskId, taskRoute.taskId)
             : response;
         }
         const result = await options.router.callWorkspaceTool({
@@ -226,9 +229,9 @@ export function withMultiNodeRouting(
           meta: asMeta(extra._meta),
         });
         if (taskRoute) {
-          return rewriteOpaqueId(result, taskRoute.localTaskId, taskRoute.taskId);
+          return rewriteResultIdentity(result, "taskId", taskRoute.localTaskId, taskRoute.taskId);
         }
-        return bindRemoteTaskIfPresent(options.store, route.nodeId, workspaceId, result);
+        return bindTaskResult(options.store, route.nodeId, workspaceId, result, true);
       },
     )) as McpRegistrationTarget["registerTool"],
     registerResource: target.registerResource.bind(target),
@@ -244,6 +247,14 @@ function compatTaskId(
     /^devspace-task\s+(?:get|wait|final|cancel)\s+(task_(?:[0-9a-f]{16}|[0-9a-f]{32}|[0-9a-f-]{36}))$/i,
   );
   return match?.[1];
+}
+
+function isTaskReceiptRead(toolName: string, input: Record<string, unknown>): boolean {
+  // Reopening the same checkout may create a new workspace session ID. The
+  // task owner still checks the caller's resolved root against the task root.
+  // Keep the recorded route and the original-session requirement for writes.
+  return toolName === "task_get" || toolName === "task_wait"
+    || (Boolean(compatTaskId(toolName, input)) && !/^devspace-task\s+cancel\s+/i.test(String(input.cmd).trim()));
 }
 
 function isCompatTaskWait(toolName: string, input: Record<string, unknown>): boolean {
@@ -365,33 +376,41 @@ function compactLegacyTaskWaitReceipt(
   };
 }
 
-function bindTaskIfPresent(
-  store: ControlPlaneStore,
-  nodeId: string,
-  workspaceId: string,
-  result: Record<string, unknown>,
-): void {
-  const taskId = structuredString(result, "taskId");
-  if (!taskId) return;
-  const runId = structuredString(result, "runId");
-  store.bindTask({ taskId, nodeId, workspaceId, localTaskId: taskId, runId });
-}
-
-function bindRemoteTaskIfPresent(
+function bindLocalRecoveredTasks(
   store: ControlPlaneStore,
   nodeId: string,
   workspaceId: string,
   result: Record<string, unknown>,
 ): Record<string, unknown> {
+  const tasks = new Map<string, string>();
+  for (const localTaskId of readRecoverableTaskIds(result)) {
+    const existing = store.findTaskByLocal(nodeId, localTaskId);
+    const taskId = existing?.taskId ?? localTaskId;
+    if (!existing) store.bindTask({ taskId, nodeId, workspaceId, localTaskId });
+    store.grantTaskWorkspace(taskId, workspaceId, nodeId);
+    tasks.set(localTaskId, taskId);
+  }
+  return rewriteResultIdentities(result, { taskId: tasks });
+}
+
+function bindTaskResult(
+  store: ControlPlaneStore,
+  nodeId: string,
+  workspaceId: string,
+  result: Record<string, unknown>,
+  globalTaskIds: boolean,
+): Record<string, unknown> {
+  if (result.isError === true) return result;
   const localTaskId = structuredString(result, "taskId");
   if (!localTaskId) return result;
   const existing = store.findTaskByLocal(nodeId, localTaskId);
-  const taskId = existing?.taskId ?? createGlobalTaskId();
+  const taskId = existing?.taskId ?? (globalTaskIds ? createGlobalTaskId() : localTaskId);
   const runId = structuredString(result, "runId");
   if (!existing) {
     store.bindTask({ taskId, nodeId, workspaceId, localTaskId, runId });
   }
-  return rewriteOpaqueId(result, localTaskId, taskId);
+  store.grantTaskWorkspace(taskId, workspaceId, nodeId);
+  return rewriteResultIdentity(result, "taskId", localTaskId, taskId);
 }
 
 function createGlobalTaskId(): string {
@@ -430,14 +449,4 @@ function asMeta(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
-}
-
-function rewriteOpaqueId<T>(value: T, from: string, to: string): T {
-  if (typeof value === "string") return value.replaceAll(from, to) as T;
-  if (Array.isArray(value)) return value.map((item) => rewriteOpaqueId(item, from, to)) as T;
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .map(([key, nested]) => [key, rewriteOpaqueId(nested, from, to)]),
-  ) as T;
 }

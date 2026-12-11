@@ -18,6 +18,14 @@ export function commandClass(command: string): CommandClass {
 }
 
 export function compactPreview(text: string, isError: boolean, command: string): string {
+  return compactPreviewWithMetadata(text, isError, command).text;
+}
+
+export function compactPreviewWithMetadata(
+  text: string,
+  isError: boolean,
+  command: string,
+): { text: string; truncated: boolean } {
   const kind = commandClass(command);
   let maxChars = 900;
   let maxLines = 10;
@@ -37,9 +45,12 @@ export function compactPreview(text: string, isError: boolean, command: string):
   const selected = kind === "inspection" && !isError
     ? lines.slice(0, maxLines).join("\n").trim()
     : tailLines(text, maxLines).trim();
-  if (!selected) return "";
-  if (selected.length <= maxChars) return selected;
-  return kind === "inspection" && !isError
+  // CRLF normalization and outer whitespace trimming are presentation only.
+  // Line selection can omit content even when the character limit is not hit.
+  const omittedLines = selected !== text.replace(/\r\n/g, "\n").trim();
+  if (selected.length <= maxChars) return { text: selected, truncated: omittedLines };
+  const preview = kind === "inspection" && !isError
     ? `${selected.slice(0, maxChars)}\n…`
     : `…\n${selected.slice(-maxChars)}`;
+  return { text: preview, truncated: true };
 }

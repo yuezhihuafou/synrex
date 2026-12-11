@@ -10,6 +10,7 @@ import { watchToolExecution } from "./tool-execution-watch.js";
 import { WorkspaceOperationGate } from "./workspace-operation-gate.js";
 import { hostsDirectory, joinsDirectory } from "./multinode/topology.js";
 import { readFileSync } from "node:fs";
+import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { access, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -76,6 +77,11 @@ import { geminiServerInstructions, withGeminiMcpProfile } from "./gemini-mcp-pro
 import { createWorkspaceStore } from "./workspace-store.js";
 import { withCodingWorkflowStore } from "./coding-workflows.js";
 import { registerCodingWorkflowTools } from "./coding-workflow-tools.js";
+import { ExecutionEventBus } from "./execution-events.js";
+import { RuntimeEventNotifier, subscribeNotifierToExecutionEvents } from "./event-notifier.js";
+import { WorkflowRuntime } from "./workflow-runtime.js";
+import { DesignCouncilRunner } from "./design-council.js";
+import { LocalSubagentExecutor } from "./workflow-agent-executor.js";
 import { workspaceRecoveryHint } from "./workspace-recovery.js";
 import { createOptionalProjectMemoryPort } from "./memhub-memory-adapter.js";
 import { McpMountManager } from "./mcp-mount-manager.js";
@@ -137,7 +143,7 @@ function mcpServerInfo() {
     title: "Synrex",
     version: DEVSPACE_VERSION,
     description:
-      "Synrex is a self-hosted, GPT-first coding and execution harness. Chat may use it normally. Codex and ChatGPT Work use official native tools locally and Synrex for authorized remote hosts when needed.",
+      "Synrex is a self-hosted, multi-host AI execution mesh and agent control plane over MCP. Chat and MCP clients may use it normally. Codex and ChatGPT Work use official native tools locally and Synrex for authorized remote hosts when needed.",
   };
 }
 
@@ -421,6 +427,9 @@ function registerMcpSurface(
   semantic?: SerenaSemanticManager,
   usageRecorder?: UsageTrafficRecorder,
   mcpMountManager?: McpMountManager,
+  workflowRuntime?: WorkflowRuntime,
+  nodeAlias?: string,
+  councilRunner?: DesignCouncilRunner,
 ): void {
   const learning = new LearningStore(config.stateDir);
   const registrationTarget = withTrackedToolHandlers(
@@ -555,7 +564,7 @@ function registerMcpSurface(
         agents: z.array(workspaceLocalAgentOutputSchema).optional(),
         skillDiagnostics: z.array(z.unknown()).optional(),
         review: z.discriminatedUnion("available", [
-          z.object({ available: z.literal(true) }),
+          z.object({ available: z.literal(true), note: z.string().optional() }),
           z.object({
             available: z.literal(false),
             reason: z.string(),
@@ -697,6 +706,7 @@ function registerMcpSurface(
                 : `Opened workspace ${workspace.id}.`,
             `Root: ${workspace.root}`,
             `Mode: ${workspace.mode}`,
+            review.available ? review.note : undefined,
             loadedAgentsFiles.length > 0
               ? `Loaded project instructions: ${loadedAgentsFiles.map((file) => file.path).join(", ")}`
               : undefined,
@@ -967,11 +977,15 @@ function registerMcpSurface(
   }, learning);
 
   registerCodingWorkflowTools({
+    config,
     server: registrationTarget,
     workspaces,
     stateDir: config.stateDir,
     durableTasks,
     processSessions,
+    workflowRuntime,
+    councilRunner,
+    nodeAlias,
     memory: createOptionalProjectMemoryPort(),
     uiEnabled: config.uiEnabled,
   });
@@ -1266,7 +1280,7 @@ async function recordLearningToolCall(
   // stores and are not evidence of successful engineering work. Skipping them
   // also avoids unnecessary SQLite writes on high-frequency status checks.
   if (["open_workspace", "project", "task_get", "task_wait", "process_status",
-    "workflow_open", "workflow_status", "workflow_checkpoint", "mcp_mount"].includes(toolName)) return;
+    "workflow_open", "workflow_status", "workflow_checkpoint", "workflow_run", "mcp_mount"].includes(toolName)) return;
   // Polling and inspecting stored evidence are meta-operations, not new
   // learning episodes. Recording these would recursively pollute recall and
   // bury the real engineering history behind the agent's own status checks.
@@ -1354,6 +1368,24 @@ export function createServer(
     semanticAvailable: semantic.available,
     durableTasksAvailable: durableTasks.available,
   }));
+  const eventNotifier = new RuntimeEventNotifier(config.notifications ?? {});
+  const executionEvents = new ExecutionEventBus();
+  subscribeNotifierToExecutionEvents(executionEvents, eventNotifier);
+  const workflowAgentExecutor = new LocalSubagentExecutor(config);
+  const workflowRuntime = new WorkflowRuntime({
+    policyPort: defaultGuardedCodingPolicy,
+    stateDir: config.stateDir,
+    worktreeRoot: config.worktreeRoot,
+    durableTasks,
+    agentExecutor: workflowAgentExecutor,
+    eventBus: executionEvents,
+  });
+  workflowRuntime.reconcileOnStartup();
+  const councilRunner = new DesignCouncilRunner({
+    eventBus: executionEvents,
+    stateDir: config.stateDir,
+    agentExecutor: workflowAgentExecutor,
+  });
   const toolActivities = new ToolActivityTracker();
   const stopRuntimeSampler = startRuntimeSampler(diagnostics, () => toolActivities.activeCount);
   const linkHub = hostsDirectory(config.cluster.role)
@@ -1404,6 +1436,9 @@ export function createServer(
       semantic,
       usageRecorder,
       mcpMountManager,
+      workflowRuntime,
+      localNode.alias ?? localNode.id,
+      councilRunner,
     );
   });
   const toolInvoker = new ToolInvoker();
@@ -1500,8 +1535,44 @@ export function createServer(
     app.set("trust proxy", "loopback");
   }
 
-
-    registerSynrexConsole(app, config);
+  const commandInvoker = new ToolInvoker();
+  const commandTarget = nodeRouter
+    ? withMultiNodeRouting(commandInvoker.registrationTarget, {
+        router: nodeRouter,
+        store: controlPlaneStore,
+        localNodeId: localNode.id,
+        placementRules: config.cluster.placementRules,
+        projectBindings: config.cluster.projectBindings,
+      })
+    : commandInvoker.registrationTarget;
+  bindModernMcpSurface(commandTarget);
+  const consoleHandle = registerSynrexConsole(app, config, {
+    commandRuntime: {
+      executor: commandInvoker,
+      listNodes: () => controlPlaneStore.listNodes().map((node) => ({
+        id: node.id,
+        alias: node.alias,
+        kind: node.kind,
+        health: node.health,
+        os: node.platform.os,
+      })),
+      systemInstructions: serverInstructions(config, modernToolSurface),
+    },
+    workflowRuntime,
+    councilRunner,
+    nodeAlias: localNode.alias ?? undefined,
+    openWorkspace: async (input) => {
+      const opened = await workspaces.openWorkspace(input);
+      return { id: opened.workspace.id, root: opened.workspace.root };
+    },
+    listWorkers: () => localAgentProviders.map((provider) => ({
+      id: provider.id,
+      enabled: provider.enabled,
+      available: provider.available,
+      model: provider.model,
+      reason: provider.reason,
+    })),
+  });
 
   app.use(
     mcpAuthRouter({
@@ -1636,6 +1707,9 @@ export function createServer(
             error: error instanceof Error ? error.message : String(error),
           });
         }
+        await councilRunner.close();
+        await workflowRuntime.close();
+        await executionEvents.close(2000);
         await toolActivities.waitForIdle();
         await nodeWorker?.close();
         healthMonitor?.stop();
@@ -1644,6 +1718,7 @@ export function createServer(
         await processSessions.shutdown();
         await semantic.close();
         controlPlaneStore.close();
+        consoleHandle.close();
         usageRecorder.close();
         oauthProvider.close();
         workspaceStore.close?.();

@@ -70,8 +70,11 @@ function syncManagedSubagentsSkill(config: ServerConfig): string {
 
 export function effectiveSkillPaths(config: ServerConfig, cwd: string): string[] {
   const defaultPathCandidates = [
-    join(homedir(), ".agents", "skills"),
+    // The loader retains the first same-name skill. A checked-in project
+    // workflow is more specific than a user-global default. Keep collision
+    // diagnostics visible, and preserve the managed subagents override below.
     resolve(cwd, ".agents", "skills"),
+    join(homedir(), ".agents", "skills"),
     config.devspaceSkillsDir,
     join(config.agentDir, "skills"),
   ];

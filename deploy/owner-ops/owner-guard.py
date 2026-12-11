@@ -62,26 +62,38 @@ def current_release(service: str) -> Path:
         raise RuntimeError(f"service not pinned to release dist/cli.js: {service}")
     release = Path(match.group(1))
     if release.is_symlink() or not release.is_dir():
-        raise RuntimeError(f"unsafe or missing pinned release: {release}")
+        error = RuntimeError(f"unsafe or missing pinned release: {release}")
+        error.release_dir = str(release)
+        raise error
     return release
 
 
 def verify_release(release: Path) -> dict:
     manifest_file = release / "release-manifest.json"
-    if manifest_file.is_symlink() or not manifest_file.is_file():
-        raise RuntimeError("pinned release manifest missing")
-    manifest = json.loads(manifest_file.read_text())
+    if manifest_file.is_symlink():
+        raise RuntimeError("manifest_symlink")
+    if not manifest_file.exists():
+        raise RuntimeError("manifest_missing")
+    if not manifest_file.is_file():
+        raise RuntimeError("manifest_not_file")
+    try:
+        manifest = json.loads(manifest_file.read_text())
+    except (ValueError, UnicodeError, OSError) as exc:
+        raise RuntimeError(f"manifest_parse_error: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise RuntimeError("manifest_invalid: expected object")
     if manifest.get("sourceDirty") is not False:
-        raise RuntimeError("pinned release built from dirty source")
-    if not re.fullmatch(r"[a-f0-9]{40}", manifest.get("sourceRevision", "")):
-        raise RuntimeError("invalid source revision in release manifest")
+        raise RuntimeError("manifest_invalid: sourceDirty must be false")
+    revision = manifest.get("sourceRevision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise RuntimeError("manifest_invalid: source revision")
     assets = manifest.get("assets")
     if not isinstance(assets, dict):
-        raise RuntimeError("invalid release asset manifest")
+        raise RuntimeError("manifest_invalid: assets must be an object")
     for rel in ("dist/cli.js", "dist/server.js", "dist/build-info.json"):
         sha = assets.get(rel)
-        if not isinstance(sha, str):
-            raise RuntimeError(f"release asset not tracked: {rel}")
+        if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise RuntimeError(f"manifest_invalid: asset digest: {rel}")
         file = release / rel
         if file.is_symlink() or not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != sha:
             raise RuntimeError(f"release asset checksum mismatch: {rel}")
@@ -113,26 +125,45 @@ def verify_latest_backup(directory: Path, max_hours: float) -> dict:
 
 
 def check(args: argparse.Namespace) -> dict:
-    service_active(args.owner_service)
-    service_active(args.tunnel_service)
-    if args.ingress_service:
-        service_active(args.ingress_service)
-    check_db(args.state_dir / "devspace.sqlite")
-    latest = verify_latest_backup(args.backup_dir, args.max_backup_age_hours)
-    release = verify_release(current_release(args.owner_service))
-    local = get_json(f"http://127.0.0.1:{args.local_port}/healthz")
-    public = args.public_url.rstrip("/")
-    auth = get_json(public + "/.well-known/oauth-authorization-server")
-    resource = get_json(public + "/.well-known/oauth-protected-resource/mcp")
-    if auth.get("issuer", "").rstrip("/") != public:
-        raise RuntimeError("OAuth issuer mismatch")
-    if resource.get("resource") != public + "/mcp":
-        raise RuntimeError("OAuth resource mismatch")
-    return {
-        "status": "healthy", "ownerService": args.owner_service,
-        "localHealth": local.get("status", "ok"), "oauthIssuer": public,
-        "latestBackup": latest, "pinned": release,
-    }
+    report = {"status": "healthy", "service": args.owner_service,
+              "ownerService": args.owner_service, "release_dir": None}
+
+    def probe(name, operation):
+        try:
+            report[name] = {"status": "healthy", **operation()}
+        except Exception as exc:
+            reason = str(exc)
+            if getattr(exc, "release_dir", None):
+                report["release_dir"] = exc.release_dir
+            report[name] = {"status": "failed", "reason": reason,
+                            "code": reason.split(":", 1)[0]}
+            report["status"] = "failed"
+
+    def service():
+        service_active(args.owner_service)
+        service_active(args.tunnel_service)
+        if args.ingress_service:
+            service_active(args.ingress_service)
+        check_db(args.state_dir / "devspace.sqlite")
+        local = get_json(f"http://127.0.0.1:{args.local_port}/healthz")
+        public = args.public_url.rstrip("/")
+        auth = get_json(public + "/.well-known/oauth-authorization-server")
+        resource = get_json(public + "/.well-known/oauth-protected-resource/mcp")
+        if auth.get("issuer", "").rstrip("/") != public:
+            raise RuntimeError("OAuth issuer mismatch")
+        if resource.get("resource") != public + "/mcp":
+            raise RuntimeError("OAuth resource mismatch")
+        return {"localHealth": local.get("status", "ok"), "oauthIssuer": public}
+
+    def provenance():
+        release = current_release(args.owner_service)
+        report["release_dir"] = str(release)
+        return verify_release(release)
+
+    probe("service_health", service)
+    probe("provenance_health", provenance)
+    probe("backup_health", lambda: verify_latest_backup(args.backup_dir, args.max_backup_age_hours))
+    return report
 
 
 def main() -> None:
@@ -147,9 +178,13 @@ def main() -> None:
     parser.add_argument("--max-backup-age-hours", type=float, default=48)
     args = parser.parse_args()
     try:
-        print(json.dumps(check(args), sort_keys=True))
+        report = check(args)
+        print(json.dumps(report, sort_keys=True))
+        if report["status"] != "healthy":
+            raise SystemExit(1)
     except Exception as exc:
-        print(json.dumps({"status": "failed", "reason": str(exc)}, sort_keys=True))
+        print(json.dumps({"status": "failed", "service": args.owner_service,
+                          "release_dir": None, "reason": str(exc)}, sort_keys=True))
         raise SystemExit(1) from None
 
 

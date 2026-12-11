@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import Database from "better-sqlite3";
+import { openReadOnlyDatabase } from "./db/client.js";
 import type { DiagnosticEntry } from "./diagnostic-trace.js";
 
 /** No new collector or agent daemon dependency: only existing local evidence. */
@@ -88,7 +88,7 @@ export function readDelegationMetrics(
   const dbFile = path.join(stateDir, "devspace.sqlite");
   if (existsSync(dbFile)) {
     try {
-      const db = new Database(dbFile, { readonly: true, fileMustExist: true });
+      const db = openReadOnlyDatabase(stateDir);
       try {
         const present = db.prepare("select 1 from sqlite_master where type='table' and name='local_agent_sessions'").get();
         if (present) {
