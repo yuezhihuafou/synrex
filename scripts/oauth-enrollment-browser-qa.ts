@@ -62,7 +62,17 @@ try {
   };
   if (consoleUrl) {
     await cdp("Page.navigate", { url: consoleUrl.href });
-    await waitFor("!!document.querySelector('.login-panel input[type=password]') && document.body.innerText.includes('进入控制台')");
+    // The Console now defaults to the browser locale. Check the actual
+    // protected form and exercise both supported locales, not a fixed CI locale.
+    const loginReady = "!!document.querySelector('.login-panel form input[type=password][required]') && !!document.querySelector('.login-panel form button[type=submit]:disabled')";
+    const english = "document.querySelector('.login-panel form button[type=submit]')?.textContent.includes('Open Console')";
+    const chinese = "document.querySelector('.login-panel form button[type=submit]')?.textContent.includes('进入控制台')";
+    await waitFor(`${loginReady} && (${english} || ${chinese})`);
+    const startedEnglish = await evaluate(english);
+    await evaluate("document.querySelector('.login-panel .lang-toggle').click()");
+    await waitFor(`${loginReady} && (${startedEnglish ? chinese : english})`);
+    await evaluate("document.querySelector('.login-panel .lang-toggle').click()");
+    await waitFor(`${loginReady} && (${startedEnglish ? english : chinese})`);
     console.log(JSON.stringify({passed:true,consoleLoginRendered:true}));
   } else {
     await submit(origin+"/old-recovery");await waitFor("document.body.innerText.includes('Cross-origin submission denied')");
