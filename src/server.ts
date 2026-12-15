@@ -481,19 +481,15 @@ function registerMcpSurface(
     "open_host",
     {
       title: "Open host management session",
-      description: "Open a general host workspace on an explicitly named node, independent of a project task. Select an existing owner-authorized advertised root; no new access is granted.",
+      description: "Open an authorized host workspace.",
       inputSchema: {
-        node: z.string().trim().min(1).describe("Explicit node alias or ID."),
-        root: z.string().min(1).optional().describe("Exact owner-authorized root returned in allowedRoots. Defaults to the first advertised root."),
+        node: z.string().trim().min(1),
+        root: z.string().min(1).optional().describe("Allowed root."),
       },
-      outputSchema: z.object({
+      outputSchema: z.looseObject({
         workspaceId: z.string(),
         root: z.string(),
-        mode: z.literal("checkout"),
-        scope: z.literal("host"),
         allowedRoots: z.array(z.string()),
-        shellSandboxed: z.literal(false),
-        instruction: z.string(),
       }),
       annotations: { readOnlyHint: true },
     },
