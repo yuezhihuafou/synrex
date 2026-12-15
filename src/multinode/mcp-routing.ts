@@ -5,9 +5,10 @@ import { finalBarrierReceipt } from "../task-final-barrier.js";
 import type { DurableTaskView } from "../durable-task-model.js";
 import type { McpRegistrationTarget } from "../mcp-modern-server.js";
 import { readRecoverableTaskIds, type MultiNodeRouter } from "./router.js";
-import { selectWorkspaceNode, type WorkspacePlacementRule } from "./placement.js";
+import { pathWithinRoot, selectWorkspaceNode, type WorkspacePlacementRule } from "./placement.js";
 import type { ControlPlaneStore } from "./store.js";
 import { rewriteResultIdentities, rewriteResultIdentity } from "./result-identities.js";
+import { hostWorkspaceResult, selectAdvertisedHostRoot } from "../host-workspace.js";
 
 type ToolHandler = (input: Record<string, unknown>, extra: Record<string, unknown>) => unknown;
 
@@ -36,17 +37,28 @@ export function withMultiNodeRouting(
           const selected = options.store.findNode(selector);
           if (!selected) throw new Error(`Unknown execution node: ${selector}.`);
           if (selected.health !== "online") throw new Error(`Execution node ${selector} is ${selected.health}.`);
-          const root = selected.capabilities.workspaceRoots?.[0];
-          if (!root) throw new Error(`Execution node ${selector} has no advertised workspace roots.`);
+          const roots = selected.capabilities.workspaceRoots ?? [];
+          const root = selectAdvertisedHostRoot(roots, typeof input.root === "string" ? input.root : undefined);
+          // An explicit host selection must not override existing placement policy.
+          selectWorkspaceNode(options.store, { selector: selected.id, path: root,
+            localNodeId: options.localNodeId, rules: options.placementRules, projectBindings: options.projectBindings });
           if (selected.id !== options.localNodeId) {
             const result = await options.router.openWorkspace({
               node: selected.id,
               arguments: { path: root, mode: "checkout" },
               meta: asMeta(extra._meta),
             });
-            return decorateNodeResult(result, selected, options.store);
+            const workspaceId = structuredString(result, "workspaceId");
+            const actualRoot = structuredString(result, "root");
+            if (result.isError || !workspaceId || !actualRoot) throw new Error("Peer did not return a verified host workspace identity.");
+            if (!pathWithinRoot(actualRoot, root, selected.platform.os) || !pathWithinRoot(root, actualRoot, selected.platform.os)) {
+              throw new Error("Peer returned a different workspace root; host selection rejected.");
+            }
+            // Do not feed unrelated project AGENTS files or old research workflow
+            // context to the caller of the host entrypoint.
+            return decorateNodeResult(hostWorkspaceResult(workspaceId, actualRoot, roots), selected, options.store);
           }
-          let result = await Promise.resolve(handler({ path: root }, extra)) as Record<string, unknown>;
+          let result = await Promise.resolve(handler({ root }, extra)) as Record<string, unknown>;
           const workspaceId = structuredString(result, "workspaceId");
           if (workspaceId) options.store.bindWorkspace({ workspaceId, nodeId: selected.id, localWorkspaceId: workspaceId });
           if (workspaceId) result = bindLocalRecoveredTasks(options.store, selected.id, workspaceId, result);

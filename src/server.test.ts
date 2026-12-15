@@ -345,6 +345,23 @@ test("standalone open_host refuses a nonlocal node instead of falling back", asy
   assert.match(contentText(response), /not the configured local node/);
 });
 
+test("standalone open_host selects an existing owner-authorized root without project instructions", async (t) => {
+  const context = await fixture(t, { toolMode: "codex", uiEnabled: false, allowedSubdirectory: "approved", nodeAlias: "owner-test" });
+  const root = join(context.project, "approved");
+  await context.client.listTools();
+  const rejected = await context.client.callTool({ name: "open_host", arguments: { node: "owner-test", root: context.project } });
+  assert.equal(rejected.isError, true);
+  const response = await context.client.callTool({ name: "open_host", arguments: { node: "owner-test", root } });
+  assert.notEqual(response.isError, true, contentText(response));
+  const host = structuredContent(response);
+  assert.equal(host.scope, "host");
+  assert.deepEqual(host.allowedRoots, [root]);
+  assert.equal(host.shellSandboxed, false);
+  assert.equal(host.agentsFiles, undefined);
+  const file = await context.client.callTool({ name: "read", arguments: { workspaceId: host.workspaceId, path: "owned.txt" } });
+  assert.match(contentText(file), /owned/);
+});
+
 test("GPT coding workflow checkpoints are resumable through MCP after a new workspace opening", async (t) => {
   const context = await fixture(t, { toolMode: "codex", git: true });
   const opened = structuredContent(await callOpen(context.client, context.project));
@@ -1944,6 +1961,7 @@ async function fixture(
     durableTasks?: boolean;
     semantic?: SerenaSemanticManager;
     allowedSubdirectory?: string;
+    nodeAlias?: string;
   } = {},
 ): Promise<ServerFixture> {
   const root = await mkdtemp(join(tmpdir(), "devspace-server-test-"));
@@ -1993,6 +2011,7 @@ async function fixture(
   }));
   const modeConfig: ServerConfig = {
     ...loadedConfig,
+    node: { ...loadedConfig.node, alias: options.nodeAlias ?? loadedConfig.node.alias },
     // Keep the MCP diagnostics/learning store isolated from the real user's
     // default state directory, alongside this fixture's workspace store.
     stateDir,

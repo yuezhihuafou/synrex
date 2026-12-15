@@ -81,6 +81,22 @@ commands use the current Git project, or the current directory outside a
 repository, with the authority of your local shell. MCP workspace operations
 remain limited to the roots configured for ChatGPT.
 
+### Host workspace sessions
+
+`open_host` selects an explicitly named online node and returns its existing
+owner-authorized workspace roots. Use the optional `root` field to select one
+of those exact roots, including an approved non-project application directory.
+The default remains the first advertised root. The response contains a host
+scope label, a regular workspace ID and the actual root, without unrelated
+project bootstrap instructions. All normal file authorization, node placement,
+and workspace rules remain in effect; this is a selection facility, not a grant
+of filesystem or administrative privileges. No root is added by an MCP call.
+
+Existing shell execution is not sandboxed. The host workspace response exposes
+that limitation explicitly; neither the directory selection nor a prompt-level
+command denylist enforces sensitive-operation protection. Do not enable broad
+host grants as a substitute for an independently enforced OS permission boundary.
+
 On Windows, prefer `D:\Projects` over the installation directory
 on C:. The wizard offers D: as a default when present and asks before
 creating a missing directory. Projects inside an existing allowed root do

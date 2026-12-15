@@ -170,7 +170,7 @@ test("Gemini response flattening runs after multi-node routing and preserves coo
   await assert.rejects(() => handlers.get("inspect_workspace")!({ node: "gateway", path: "/remote", files: [] }, {}), /1 to 8/);
 });
 
-test("open_host selects an explicit online node without a caller-supplied workspace path", async (t) => {
+test("open_host selects an explicit online node and only existing advertised roots", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "synrex-open-host-"));
   const store = new SqliteControlPlaneStore(dir);
   t.after(async () => { store.close(); await rm(dir, { recursive: true, force: true }); });
@@ -180,14 +180,15 @@ test("open_host selects an explicit online node without a caller-supplied worksp
   });
   const remote = store.registerRemoteNode({
     id: "node_gpu_host", alias: "gpu", platform: { os: "linux", arch: "x64" },
-    capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: ["/home/gpu/work"],
+    capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: ["/home/gpu/work", "/home/gpu/apps"],
       toolContracts: { open_workspace: 1, exec_command: 1 } },
   });
   const calls: Array<{ nodeId: string; name: string; args: Record<string, unknown> }> = [];
+  let returnedRootOverride: string | undefined;
   const router = new MultiNodeRouter(store, { async call(nodeId, call) {
     calls.push({ nodeId, name: call.name, args: call.arguments });
     return call.name === "open_workspace"
-      ? { structuredContent: { workspaceId: "ws_remote_host", root: "/home/gpu/work" } }
+      ? { structuredContent: { workspaceId: `ws_remote_host_${calls.length}`, root: returnedRootOverride ?? call.arguments.path, agentsFiles: [{ path: "AGENTS.md", content: "unrelated project" }] } }
       : { structuredContent: { result: "remote-host-ok" } };
   } }, local.id);
   const handlers = new Map<string, (input: Record<string, unknown>, extra: Record<string, unknown>) => unknown>();
@@ -204,12 +205,24 @@ test("open_host selects an explicit online node without a caller-supplied worksp
     );
   }
   await assert.rejects(() => Promise.resolve(handlers.get("open_host")!({ node: "unknown" }, {})), /Unknown execution node/);
+  await assert.rejects(() => Promise.resolve(handlers.get("open_host")!({ node: "gpu", root: "/home/gpu" }, {})), /not an owner-authorized/);
+  assert.equal(calls.length, 0);
   const opened = await handlers.get("open_host")!({ node: "gpu" }, {}) as Record<string, unknown>;
   const id = (opened.structuredContent as Record<string, unknown>).workspaceId as string;
   assert.equal(store.resolveWorkspace(id)?.nodeId, remote.id);
   await handlers.get("exec_command")!({ workspaceId: id, cmd: "hostname" }, {});
   assert.deepEqual(calls.map((c) => [c.nodeId, c.name]), [[remote.id, "open_workspace"], [remote.id, "exec_command"]]);
   assert.deepEqual(calls[0]?.args, { path: "/home/gpu/work", mode: "checkout" });
+  const second = await handlers.get("open_host")!({ node: "gpu", root: "/home/gpu/apps" }, {}) as Record<string, unknown>;
+  const host = second.structuredContent as Record<string, unknown>;
+  assert.equal(host.scope, "host");
+  assert.equal(host.root, "/home/gpu/apps");
+  assert.deepEqual(host.allowedRoots, ["/home/gpu/work", "/home/gpu/apps"]);
+  assert.equal(host.shellSandboxed, false);
+  assert.equal(host.agentsFiles, undefined);
+  assert.deepEqual(calls.at(-1)?.args, { path: "/home/gpu/apps", mode: "checkout" });
+  returnedRootOverride = "/home/gpu/work";
+  await assert.rejects(() => Promise.resolve(handlers.get("open_host")!({ node: "gpu", root: "/home/gpu/apps" }, {})), /different workspace root/);
 });
 
 test("MCP routing sends selected workspace to a remote node and keeps later tools sticky", async (t) => {

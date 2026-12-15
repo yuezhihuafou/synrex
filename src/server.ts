@@ -9,7 +9,9 @@ import { registerSynrexConsole } from "./console-router.js";
 import { watchToolExecution } from "./tool-execution-watch.js";
 import { WorkspaceOperationGate } from "./workspace-operation-gate.js";
 import { hostsDirectory, joinsDirectory } from "./multinode/topology.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { assertCanonicalAllowedPath } from "./roots.js";
+import { hostWorkspaceResult, selectAdvertisedHostRoot } from "./host-workspace.js";
 import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
 import { access, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -479,34 +481,33 @@ function registerMcpSurface(
     "open_host",
     {
       title: "Open host management session",
-      description: "Open a host session on an explicitly named node; then use exec_command with the returned workspaceId. Existing file-root limits remain enforced.",
+      description: "Open a general host workspace on an explicitly named node, independent of a project task. Select an existing owner-authorized advertised root; no new access is granted.",
       inputSchema: {
         node: z.string().trim().min(1).describe("Explicit node alias or ID."),
+        root: z.string().min(1).optional().describe("Exact owner-authorized root returned in allowedRoots. Defaults to the first advertised root."),
       },
       outputSchema: z.object({
         workspaceId: z.string(),
         root: z.string(),
+        mode: z.literal("checkout"),
+        scope: z.literal("host"),
+        allowedRoots: z.array(z.string()),
+        shellSandboxed: z.literal(false),
+        instruction: z.string(),
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ node }) => {
+    async ({ node, root: requestedRoot }) => {
       // Without the multi-node wrapper, do not silently execute on this host
       // when the caller requested an unrecognized node.
       if (node !== undefined && node !== config.node.alias) {
         throw new Error(`Execution node ${node} is not the configured local node.`);
       }
-      const root = config.allowedRoots[0];
-      if (!root) throw new Error("No allowed root configured for host management session.");
+      const selectedRoot = selectAdvertisedHostRoot(config.allowedRoots, requestedRoot);
+      const root = assertCanonicalAllowedPath(selectedRoot, config.allowedRoots);
+      if (!statSync(root).isDirectory()) throw new Error("Host workspace root must be an existing directory.");
       const opened = await workspaces.openWorkspace({ path: root, mode: "checkout" });
-      return {
-        content: [{ type: "text" as const, text: `Host session opened at ${opened.workspace.root}. Use exec_command with workspaceId ${opened.workspace.id}; commands are not sandboxed.` }],
-        structuredContent: {
-          workspaceId: opened.workspace.id,
-          root: opened.workspace.root,
-          mode: "checkout" as const,
-          instruction: "Host management session: use exec_command with this workspaceId. Structured file edits remain subject to workspace root checks.",
-        },
-      };
+      return hostWorkspaceResult(opened.workspace.id, opened.workspace.root, config.allowedRoots);
     },
   );
 
