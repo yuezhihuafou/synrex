@@ -97,8 +97,8 @@ importers:
         specifier: ^19.2.6
         version: 19.2.6(react@19.2.6)
       semver:
-        specifier: ^7.8.4
-        version: 7.8.4
+        specifier: ^7.8.6
+        version: 7.8.6
       undici:
         specifier: 8.12.4
         version: 8.12.4
@@ -1896,8 +1896,8 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
-  semver@7.8.4:
-    resolution: {integrity: sha512-rUCObTnP32Q08R2uuIrt7r9PlEonuTmtuXYcW6s5kjdlj3xbnwe+21yXptAUYcMAABLkYYTtnmzb3w3EDZfueA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -3646,7 +3646,7 @@ snapshots:
 
   node-abi@3.92.0:
     dependencies:
-      semver: 7.8.4
+      semver: 7.8.6
 
   node-addon-api@7.1.1:
     optional: true
@@ -3859,7 +3859,7 @@ snapshots:
 
   semver@7.8.0: {}
 
-  semver@7.8.4: {}
+  semver@7.8.6: {}
 
   send@1.2.1:
     dependencies:
