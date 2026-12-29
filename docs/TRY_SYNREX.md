@@ -2,7 +2,7 @@
 
 Get Synrex running on a disposable repository in a few minutes. All data, credentials, and execution stay on machines you control.
 
-Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is a source/test-verified candidate, not proof that an installed release or remote fleet includes these paths. This checkout is version `0.5.1`.
+Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is a source/test-verified candidate, not proof that an installed release or remote fleet includes these paths. This checkout is version `0.5.2`.
 
 External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
 
@@ -51,7 +51,7 @@ For a local trial, choose ChatGPT, set the allowed root to a disposable project,
 From a checkout of the published tag, the installer reads the version from that checkout's package.json. It needs Node.js, npm/npx, Git, curl and tar. No source build is required.
 
 ```bash
-git clone --depth 1 --branch v0.5.1 https://github.com/yuezhihuafou/synrex.git synrex-release
+git clone --depth 1 --branch v0.5.2 https://github.com/yuezhihuafou/synrex.git synrex-release
 cd synrex-release
 node deploy/portable-install.mjs --plan
 node deploy/portable-install.mjs --stage

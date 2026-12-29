@@ -26,7 +26,7 @@ or a cloud account.
 ## Install a version without replacing a running service
 
 Obtain this repository's `deploy/` scripts (for example with `git clone`).
-Check out the published tag (for this release, `v0.5.1`). Run these commands in the repository root. The installer defaults to the package version in this checkout.
+Check out the published tag (for this release, `v0.5.2`). Run these commands in the repository root. The installer defaults to the package version in this checkout.
 
 ```sh
 node deploy/portable-install.mjs --plan
@@ -116,11 +116,11 @@ multinode mode configure the single Owner and peer roles intentionally,
 not from guessed network locations.
 
 If your host cannot reach GitHub directly, download the official
-`synrex-0.5.1.tgz` on a connected machine and transfer it to that host.
+`synrex-0.5.2.tgz` on a connected machine and transfer it to that host.
 Then use:
 
 ```sh
-node deploy/portable-install.mjs --stage --source ./synrex-0.5.1.tgz --sha256 THE_VERIFIED_64_CHAR_SHA256
+node deploy/portable-install.mjs --stage --source ./synrex-0.5.2.tgz --sha256 THE_VERIFIED_64_CHAR_SHA256
 ```
 
 Dependencies and the exact pnpm bootstrap still need registry access or an already populated cache.

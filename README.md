@@ -150,7 +150,7 @@ For a local trial, choose ChatGPT, set the allowed root to a disposable project,
 From a checkout of the published tag, the installer reads the version from that checkout's package.json. It needs Node.js, npm/npx, Git, curl and tar. No source build is required.
 
 ```bash
-git clone --depth 1 --branch v0.5.1 https://github.com/yuezhihuafou/synrex.git synrex-release
+git clone --depth 1 --branch v0.5.2 https://github.com/yuezhihuafou/synrex.git synrex-release
 cd synrex-release
 node deploy/portable-install.mjs --plan
 node deploy/portable-install.mjs --stage
