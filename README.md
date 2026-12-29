@@ -8,7 +8,7 @@ External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) a
 
 The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
 
-**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. This checkout is version `0.5.1`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
+**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. This checkout is version `0.5.2`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
 
 **[Website](https://yuezhihuafou.github.io/synrex/)** · **[V2.4 Architecture](docs/ARCHITECTURE_V2.4.md)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 

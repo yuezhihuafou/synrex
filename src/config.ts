@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { ClusterRole } from "./multinode/topology.js";
 import type { DevspaceConfig, McpConfig, NotificationsConfig, ToolMode } from "./config-schema.js";
 import { expandHomePath } from "./roots.js";
+import { readOwnerRootLeases } from "./owner-root-leases.js";
 import type { LoggingConfig } from "./logger.js";
 import type { OAuthConfig } from "./oauth-provider.js";
 import { devspaceAgentsDir, devspaceSkillsDir, loadDevspaceFiles } from "./user-config.js";
@@ -79,7 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...stored.server.allowedHosts,
   ];
 
-  return {
+  const config: ServerConfig = {
     configDir: files.dir,
     // Authenticated Codex/Work clients can access remote Synrex nodes.
     // Owners can still explicitly disable direct Codex clients with 0.
@@ -132,6 +133,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       trustProxy: stored.server.trustProxy,
     },
   };
+  // Explicit opt-in at service startup. The policy itself is separately owned
+  // by the Linux administrator, and is never writable through an MCP tool.
+  if (env.SYNREX_ENABLE_OWNER_ROOT_LEASES === "1") {
+    const configured = [...config.allowedRoots];
+    const nodeAlias = config.node.alias;
+    Object.defineProperty(config, "allowedRoots", {
+      enumerable: true,
+      configurable: false,
+      get: () => [...new Set([...configured, ...readOwnerRootLeases(nodeAlias)])],
+    });
+  }
+  return config;
 }
 
 function normalizePaths(paths: string[], fallback: string[] = []): string[] {

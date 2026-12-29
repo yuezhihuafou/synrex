@@ -23,6 +23,8 @@ export interface NodeWorkerClientOptions {
   maxConcurrentCalls?: number;
   /** Canonical peer-local checkout root; conversation workspace IDs may differ. */
   resolveWorkspaceRoot?: (workspaceId: string) => Promise<string>;
+  /** Advisory directory metadata from the peer's current local authorization policy. */
+  resolveWorkspaceRoots?: () => string[];
   onMetric?: (event: string, fields: Record<string, string | number | boolean>) => void;
   onDiagnostic?: (event: DiagnosticEvent, fields: Record<string, unknown>) => void;
 }
@@ -51,6 +53,8 @@ export class NodeWorkerClient {
   private readonly inFlightExecutions = new Map<string, Promise<void>>();
   private stopController = new AbortController();
   private heartbeatPending = false;
+  private registrationPending?: Promise<void>;
+  private lastAdvertisedRoots?: string;
   private pollEpoch = 0;
   // Reconnected pollers share this budget with still-running older epochs.
   private executionSlots = 0;
@@ -114,15 +118,23 @@ export class NodeWorkerClient {
   }
 
   async register(): Promise<void> {
-    await this.request("register", {
+    if (this.registrationPending) return this.registrationPending;
+    const roots = this.options.resolveWorkspaceRoots?.() ?? this.options.node.capabilities.workspaceRoots;
+    const rootSnapshot = roots ? [...roots] : undefined;
+    const registration = this.request("register", {
       node: {
         id: this.options.node.id,
         alias: this.options.node.alias,
         protocol: this.options.node.protocol,
         platform: this.options.node.platform,
-        capabilities: this.options.node.capabilities,
+        capabilities: { ...this.options.node.capabilities, ...(rootSnapshot ? { workspaceRoots: rootSnapshot } : {}) },
       },
-    }, Math.max(10_000, this.options.pollWaitMs));
+    }, Math.max(10_000, this.options.pollWaitMs)).then(() => {
+      this.lastAdvertisedRoots = JSON.stringify(rootSnapshot);
+    });
+    this.registrationPending = registration;
+    try { await registration; }
+    finally { if (this.registrationPending === registration) this.registrationPending = undefined; }
   }
 
   private async runLoop(): Promise<void> {
@@ -404,6 +416,13 @@ export class NodeWorkerClient {
     if (this.stopped || this.heartbeatPending) return;
     this.heartbeatPending = true;
     try {
+      // Re-advertise changed roots without restarting polling or active tasks.
+      // The execution peer remains the authority; stale directory metadata is never a grant.
+      if (this.options.resolveWorkspaceRoots &&
+          JSON.stringify(this.options.resolveWorkspaceRoots()) !== this.lastAdvertisedRoots) {
+        await this.register();
+        return;
+      }
       await this.request("heartbeat", { nodeId: this.options.node.id }, 10_000);
     } finally {
       this.heartbeatPending = false;

@@ -4,6 +4,13 @@ Synrex's version numbers are independent of the upstream DevSpace project.
 Only verified release artifacts, tags and running manifests identify deployed
 versions; a changelog entry alone does not prove that a release was published.
 
+## 0.5.2 — independent temporary workspace leases
+
+- Optional, default-disabled Linux workspace leases from separately administrator-owned policy.
+- Revalidate cached workspace handles against current root authorization and refresh peer directory advertisements without restarting active tasks.
+- Retains ordinary configured roots, OS privilege boundaries and the owner-only approval boundary. No model-controlled grant API or automatic enrollment.
+- See [scope and operator notes](docs/OWNER_ROOT_LEASES.md); the feature is Linux-only and still requires separately authorized local enrollment.
+
 ## 0.5.1 — first install and portable distribution
 
 - Refresh the source, Docker and tagged-release setup paths.

@@ -18,6 +18,30 @@ import { formatPathForPrompt } from "./skills.js";
 
 const execFileAsync = promisify(execFile);
 
+test("cached workspace and retained handles recheck current root authorization", async (t) => {
+  const context = await fixture(t);
+  const opened = await context.registry.openWorkspace(context.root);
+  const handle = opened.workspace;
+  assert.equal((await context.registry.getWorkspace(handle.id)).id, handle.id);
+  context.config.allowedRoots = [context.outsideRoot];
+  await assert.rejects(() => context.registry.getWorkspace(handle.id), /outside allowed roots/);
+  assert.throws(() => context.registry.resolvePath(handle, "AGENTS.md"), /outside allowed roots/);
+  assert.throws(() => context.registry.resolveReadPath(handle, "AGENTS.md"), /outside allowed roots/);
+  assert.throws(() => context.registry.resolveWorkingDirectory(handle, undefined), /outside allowed roots/);
+});
+
+test("cached persistent worktree rechecks authorization of its source project", async (t) => {
+  const context = await fixture(t);
+  const gitRoot = await createGitProject(context.root);
+  const store = new SqliteWorkspaceStore(join(context.root, ".revocation-test-state"));
+  t.after(() => store.close());
+  const registry = new WorkspaceRegistry(context.config, store);
+  const opened = await registry.openWorkspace({ path: gitRoot, mode: "worktree" });
+  assert.equal((await registry.getWorkspace(opened.workspace.id)).id, opened.workspace.id);
+  context.config.allowedRoots = [context.outsideRoot];
+  await assert.rejects(() => registry.getWorkspace(opened.workspace.id), /outside allowed roots/);
+});
+
 test("a checkout exposes initial and nested instruction context", async (t) => {
   const context = await fixture(t);
   const opened = await context.registry.openWorkspace(context.root);

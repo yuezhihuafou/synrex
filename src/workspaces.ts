@@ -313,6 +313,7 @@ export class WorkspaceRegistry {
   }
 
   private async reusedWorkspaceContext(workspace: Workspace): Promise<WorkspaceContext> {
+    this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
     const refreshedSkills = this.loadSkillsForWorkspace(workspace.root);
     workspace.skills = refreshedSkills.skills;
     workspace.skillDiagnostics = refreshedSkills.skillDiagnostics;
@@ -335,6 +336,8 @@ export class WorkspaceRegistry {
   async getWorkspace(workspaceId: string): Promise<Workspace> {
     const workspace = this.workspaces.get(workspaceId);
     if (workspace) {
+      // A cached session is not authorization. Revalidate against the current policy.
+      this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
       if (!this.store) {
         this.workspaces.delete(workspaceId);
         this.workspaces.set(workspaceId, workspace);
@@ -468,6 +471,7 @@ export class WorkspaceRegistry {
   }
 
   resolvePath(workspace: Workspace, inputPath: string): string {
+    this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
     const absolutePath = resolveAllowedPath(inputPath, workspace.root, [workspace.root]);
     if (!isPathInsideRoot(absolutePath, workspace.root)) {
       throw new Error(`Path is outside workspace root: ${inputPath}`);
@@ -477,6 +481,7 @@ export class WorkspaceRegistry {
   }
 
   resolveReadPath(workspace: Workspace, inputPath: string): WorkspaceReadPath {
+    this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
     const advertisedSkillRead = resolveSkillReadPath(
       workspace.skills,
       inputPath,
@@ -495,6 +500,7 @@ export class WorkspaceRegistry {
         readRoots: [workspace.root],
       };
     } catch (workspaceError) {
+      this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
       const skillRead = resolveSkillReadPath(
         workspace.skills,
         inputPath,
@@ -510,6 +516,7 @@ export class WorkspaceRegistry {
   }
 
   resolveWorkingDirectory(workspace: Workspace, workingDirectory: string | undefined): string {
+    this.assertWorkspaceRootAllowed(workspace.root, workspace.mode, workspace.sourceRoot);
     const directory = workingDirectory ? this.resolvePath(workspace, workingDirectory) : workspace.root;
     return assertAllowedPath(directory, [workspace.root]);
   }

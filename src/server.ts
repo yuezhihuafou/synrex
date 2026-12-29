@@ -10,6 +10,7 @@ import { watchToolExecution } from "./tool-execution-watch.js";
 import { WorkspaceOperationGate } from "./workspace-operation-gate.js";
 import { hostsDirectory, joinsDirectory } from "./multinode/topology.js";
 import { readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { assertCanonicalAllowedPath } from "./roots.js";
 import { hostWorkspaceResult, selectAdvertisedHostRoot } from "./host-workspace.js";
 import { defaultGuardedCodingPolicy } from "./guarded-coding.js";
@@ -1450,6 +1451,26 @@ export function createServer(
     platform: localNode.platform,
     capabilities: localNode.capabilities,
   });
+  const refreshLocalRootAdvertisement = () => {
+    const roots = config.allowedRoots;
+    const previous = localNode.capabilities.workspaceRoots ?? [];
+    if (JSON.stringify(roots) === JSON.stringify(previous)) return;
+    const capabilities = { ...localNode.capabilities, workspaceRoots: [...roots] };
+    controlPlaneStore.ensureLocalNode({ id: localNode.id, alias: localNode.alias,
+      protocol: localNode.protocol, platform: localNode.platform, capabilities });
+    localNode.capabilities.workspaceRoots = capabilities.workspaceRoots;
+    logEvent(config.logging, "info", "workspace_root_policy_changed", {
+      nodeId: localNode.id, oldCount: previous.length, newCount: roots.length,
+      previousDigest: createHash("sha256").update(JSON.stringify(previous)).digest("hex"),
+      currentDigest: createHash("sha256").update(JSON.stringify(roots)).digest("hex"),
+    });
+  };
+  const rootAdvertisementTimer = Object.getOwnPropertyDescriptor(config, "allowedRoots")?.get
+    ? setInterval(() => {
+        try { refreshLocalRootAdvertisement(); }
+        catch { /* Existing local policy remains authoritative even on stale metadata. */ }
+      }, config.cluster.heartbeatMs) : undefined;
+  rootAdvertisementTimer?.unref();
   let nodeWorker: NodeWorkerClient | undefined;
   if (joinsDirectory(config.cluster.role)) {
     if (!config.cluster.gatewayUrl || !config.cluster.nodeToken) {
@@ -1466,6 +1487,7 @@ export function createServer(
       stateDir: config.stateDir,
       maxConcurrentCalls: 4,
       resolveWorkspaceRoot: async (workspaceId) => (await workspaces.getWorkspace(workspaceId)).root,
+      resolveWorkspaceRoots: () => config.allowedRoots,
       onDiagnostic: (event, fields) => diagnostics.record(event, fields),
       onMetric: (event, fields) => logEvent(config.logging, "info", event, fields),
     });
@@ -1696,6 +1718,7 @@ export function createServer(
     close: () => {
       closePromise ??= (async () => {
         diagnostics.record("runtime_stopping");
+        if (rootAdvertisementTimer) clearInterval(rootAdvertisementTimer);
         stopRuntimeSampler();
         try {
           await mcpHandler.close();

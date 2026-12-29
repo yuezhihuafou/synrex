@@ -9,6 +9,42 @@ import type { NodeLinkRequest } from "./link-hub.js";
 import { NodeWorkerClient } from "./worker-client.js";
 import { sanitizeDiagnostic } from "../diagnostic-trace.js";
 
+test("peer re-advertises locally authorized roots when they change without restarting", async () => {
+  let roots = ["/test/current"];
+  const seen: Array<{ path: string; roots?: string[] }> = [];
+  const worker = new NodeWorkerClient({
+    gatewayUrl: "https://controller.example", nodeToken: "test-token",
+    node: {
+      id: "node_roots", kind: "local", health: "online",
+      protocol: { major: 1, minor: 0 }, platform: { os: "linux", arch: "x64" },
+      capabilities: { toolMode: "codex", features: [], labels: {}, workspaceRoots: [...roots] },
+      createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(),
+    },
+    pollWaitMs: 1000, heartbeatMs: 15000,
+    invoker: { call: async () => ({}) } as unknown as ToolInvoker,
+    resolveWorkspaceRoots: () => roots,
+    fetchImpl: (async (input, init) => {
+      const body = JSON.parse(String(init?.body));
+      seen.push({ path: String(input).split("/").pop()!, roots: body.node?.capabilities?.workspaceRoots });
+      return new Response(JSON.stringify({ ok: true }));
+    }) as typeof fetch,
+  });
+  const heartbeat = () => (worker as unknown as {heartbeat(): Promise<void>}).heartbeat();
+  await worker.register();
+  roots = ["/test/current", "/test/owner-approved"];
+  await heartbeat();
+  roots = ["/test/current"];
+  await heartbeat();
+  await heartbeat();
+  assert.deepEqual(seen, [
+    {path:"register",roots:["/test/current"]},
+    {path:"register",roots:["/test/current","/test/owner-approved"]},
+    {path:"register",roots:["/test/current"]},
+    {path:"heartbeat",roots:undefined},
+  ]);
+  await worker.close();
+});
+
 test("peer control HTTP honors proxy variables without Node startup flags and bypasses loopback", async (t) => {
   const saved = Object.fromEntries([
     "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy",

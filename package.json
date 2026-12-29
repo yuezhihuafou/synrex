@@ -1,6 +1,6 @@
 {
   "name": "synrex",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Synrex: self-hosted personal multi-host AI execution mesh and BYO-API command workbench over MCP.",
   "repository": {
     "type": "git",
@@ -35,7 +35,9 @@
     "docs/PORTABLE_DEPLOYMENT.md",
     "docs/CLIENTS.md",
     "docs/SECURITY_MODEL.md",
+    "docs/OWNER_ROOT_LEASES.md",
     "docs/releases/v0.5.1.md",
+    "docs/releases/v0.5.2.md",
     "examples/public-demo",
     "pnpm-workspace.yaml",
     "schema",
