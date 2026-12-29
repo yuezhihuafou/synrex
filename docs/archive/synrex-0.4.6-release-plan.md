@@ -4,7 +4,7 @@
 
 - Canonical source: yuezhihuafou/synrex main, base a29bda08 (0.4.5).
 - Implemented exclusively in a new Gateway checkout; no live development,
-  coordinator, peer, Windows scheduled task, or swy1 production service modified.
+  coordinator, peer, Windows scheduled task, or coordinator production service modified.
 - Retain the existing 0.4.5 host administration, task continuity, remote peer
   delivery/receipts, standalone CLI, multi-node management, local agents,
   observability, review cards, website and installer capabilities.

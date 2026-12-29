@@ -11,7 +11,7 @@ import { newOtelContext } from "./otel-context.js";
 
 const indexer=fileURLToPath(new URL("../deploy/observability/archive-indexer.mjs",import.meta.url));
 function record(ts:string,id:string){
-  return JSON.stringify({resourceLogs:[{resource:{attributes:[{key:"synrex.node.id",value:{stringValue:"swy1"}}]},
+  return JSON.stringify({resourceLogs:[{resource:{attributes:[{key:"synrex.node.id",value:{stringValue:"coordinator"}}]},
     scopeLogs:[{logRecords:[{attributes:[
       {key:"event",value:{stringValue:"mcp_finished"}},
       {key:"ts",value:{stringValue:ts}},

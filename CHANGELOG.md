@@ -4,6 +4,13 @@ Synrex's version numbers are independent of the upstream DevSpace project.
 Only verified release artifacts, tags and running manifests identify deployed
 versions; a changelog entry alone does not prove that a release was published.
 
+## 0.5.1 — first install and portable distribution
+
+- Refresh the source, Docker and tagged-release setup paths.
+- Use a disposable local demo password and the current configuration format.
+- Limit the packaged files to the runtime, portable tools and selected public guides.
+- Update semver, Vite and the locked node-forge dependency.
+
 ## 0.5.0 — execution runtime and release convergence
 
 - Consolidates durable workflows, verified isolated worktrees, Console

@@ -2,13 +2,13 @@
 
 ## Current production recovery policy (2026-10-18)
 
-swy1 is the sole public OAuth authority. Production uses the pinned release
-`/home/swy/services/devspace/releases/20261018-auth-three-node-recovery`
-and `DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018`.
+coordinator is the sole public OAuth authority. Production uses the pinned release
+`/home/operator/services/devspace/releases/20261018-auth-three-node-recovery`
+and `DEVSPACE_CONFIG_DIR=/home/operator/.devspace-cutover-20261018`.
 The permanent password-only policy described in prior recovery notes is superseded.
 New enrollment is locked except for a bounded local-admin recovery window.
 
-From an authenticated SSH shell on swy1, run:
+From an authenticated SSH shell on coordinator, run:
 
 ```bash
 ~/.local/bin/devspace-auth-admin status
@@ -26,9 +26,9 @@ not close the pending window. Refresh and existing bearer grants survive closure
 Direct CLI `oauth window 10 --once` enables the same behavior after a local lock.
 
 The public connector remains `https://devspace.yuezhihuafou.dpdns.org/mcp`.
-Gateway's Cloudflare service and watchdog timer are disabled; a `ConditionHost=swy1`
+Gateway's Cloudflare service and watchdog timer are disabled; a `ConditionHost=coordinator`
 drop-in prevents its watchdog or manual service starts from reviving that connector.
-Gateway keeps its computation service and private SSH relay to swy1.
+Gateway keeps its computation service and private SSH relay to coordinator.
 
 Synrex's OAuth implementation uses an owner secret and bearer tokens. It does **not**
 receive or verify a signed ChatGPT account identity. A ChatGPT OAuth client ID is
@@ -89,8 +89,8 @@ For an administrative-shell fallback on the current public coordinator, use
 its actual production config and release (not an obsolete peer database):
 
 ```bash
-export DEVSPACE_CONFIG_DIR=/home/swy/.devspace-cutover-20261018
-node /home/swy/services/devspace/releases/20261018-password-oauth/dist/cli.js oauth window 15
+export DEVSPACE_CONFIG_DIR=/home/operator/.devspace-cutover-20261018
+node /home/operator/services/devspace/releases/20261018-password-oauth/dist/cli.js oauth window 15
 ```
 
 For a deliberate **new** owner connection, an administrative shell can also

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Emergency rollback of swy1 runtime. Does not touch its existing worker DB.
+# Emergency rollback of coordinator runtime. Does not touch its existing worker DB.
 set -eu
 root="$HOME/.local/share/devspace-refactor-backups/peer-cutover-20261018"
 base="$root/service-rollback"
@@ -13,4 +13,4 @@ systemctl --user stop devspace.service || true
 cp -p "$base/user-units/devspace.service" "$HOME/.config/systemd/user/devspace.service"
 systemctl --user daemon-reload
 systemctl --user start devspace.service
-echo 'swy1 worker restored; gateway ingress still needs confirmation'
+echo 'coordinator worker restored; gateway ingress still needs confirmation'

@@ -56,7 +56,7 @@ try {
     store, evidenceStore: evidence, contextPacks,
     drivers: [new AntigravityLocalAgentDriver({
       ...process.env,
-      ANTIGRAVITY_COMMAND: process.env.ANTIGRAVITY_COMMAND ?? "/home/swy/.local/bin/agy",
+      ANTIGRAVITY_COMMAND: process.env.ANTIGRAVITY_COMMAND ?? "agy",
       ANTIGRAVITY_MODEL: model,
     })],
     pool: new LocalAgentRuntimePool(),

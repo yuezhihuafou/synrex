@@ -15,7 +15,7 @@ The original decision below is retained for historical context only.
 
 **Decision:** Synrex must not be an implicit fallback when the user selected
 Codex. Synrex is chosen only by an explicit user request for the current task,
-independently of whether the execution workspace is on swy1, gateway or Windows.
+independently of whether the execution workspace is on coordinator, gateway or Windows.
 
 **Implementation:** The MCP `initialize` instructions, service description and
 `open_workspace` tool description make Synrex opt-in instead of recommending it
@@ -23,7 +23,7 @@ for every coding request. The coordinator (and any other Synrex HTTP ingress)
 defaults to denying identifiable Codex MCP clients **before** tool dispatch or
 peer routing, including authenticated registered OAuth client names, user-agent
 signatures and initialize clientInfo. This default applies on any host because
-it is set by `loadConfig()`, not a swy1-specific instruction file.
+it is set by `loadConfig()`, not a coordinator-specific instruction file.
 
 The owner can explicitly permit *direct Codex MCP clients* by configuring
 `DEVSPACE_ALLOW_CODEX_MCP_CLIENTS=1` on the actual Synrex server and restarting

@@ -1,4 +1,4 @@
-# Decision: one swy1 owner-release transaction across the full promotion
+# Decision: one coordinator owner-release transaction across the full promotion
 
 Date: 2026-10-27. Scope: Synrex production release operations, not routine
 editing or Research Harness. The existing stable MCP/OAuth ingress and primary
@@ -20,7 +20,7 @@ also interrupt the tool invocation responsible for its own deployment.
   That unit runs provenance checks, candidate build/tests, authenticated smoke,
   immutable packaging, owner-state backup, activation and rollback. It has a
   stable, inspectable systemd unit identity and survives a Core restart.
-- Reuse the existing swy1 `owner-release.lock` for the **entire** worker
+- Reuse the existing coordinator `owner-release.lock` for the **entire** worker
   transaction and for `--check` candidate builds. Other promotion/check,
   activation, rollback and ingress migration attempts fail closed while the
   release lock is held. The activation child verifies and reuses the inherited

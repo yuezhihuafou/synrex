@@ -14,7 +14,7 @@ watchdog is observational: **it does not abort a mutating operation**.
 
 The HTTP middleware separately emits `http_request` when a response finishes,
 or `mcp_response_closed_early` if an MCP response closes prematurely. Review
-these events in the swy1 user service journal for the incident window.
+these events in the coordinator user service journal for the incident window.
 
 Interpretation:
 
@@ -61,7 +61,7 @@ This uses a disposable private config and proves a non-interactive durable
 command continues across a real service process restart. Always run against
 an already-built pinned candidate, not against the production state directory.
 
-## Minimal persistent evidence on swy1
+## Minimal persistent evidence on coordinator
 
 Synrex also keeps a separate, small structured trace in
 `<stateDir>/diagnostics/recent.jsonl` and `recent.jsonl.1`. Each file is at
@@ -70,10 +70,10 @@ owner-only directory (0700), and roll automatically without a log service.
 This supplements, rather than duplicates, systemd journal and the persistent
 command run logs.
 
-From the pinned release on swy1, query:
+From the pinned release on coordinator, query:
 
 ```
-node /home/swy/services/devspace/releases/20261020-rev-console-ui0-v1/dist/cli.js diagnose --minutes 30
+node /home/operator/services/devspace/releases/20261020-rev-console-ui0-v1/dist/cli.js diagnose --minutes 30
 ```
 
 It returns recent correlated `requestId`, `callId`, tool, optional `taskId`

@@ -18,7 +18,7 @@ restore() {
   echo PEER_RELEASE_ROLLED_BACK >&2
 }
 trap restore ERR
-node=/home/swy/.nvm/versions/node/v22.22.2/bin/node
+node=$(command -v node)
 test -x "$node"
 printf '[Service]\nExecStart=\nExecStart=%s %s/dist/cli.js serve\n' "$node" "$candidate" > "$dropin.tmp"
 mv -f "$dropin.tmp" "$dropin"

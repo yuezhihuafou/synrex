@@ -1,6 +1,6 @@
 # Synrex V1 recovery/benchmark evidence — 2026-10-22
 
-Status: **pinned swy1 owner deployed**, not a claim of final V1.0 performance acceptance.
+Status: **pinned coordinator owner deployed**, not a claim of final V1.0 performance acceptance.
 
 - Release: `20261022-synrex-v1-recovery-3367d6a`, clean source
   `3367d6a3b4e577a1846172af58c7e7f086e521d7`, 431 dist files,
@@ -28,7 +28,7 @@ Status: **pinned swy1 owner deployed**, not a claim of final V1.0 performance ac
   `run_20261022050905_8b1bc421` verified mailbox, Final Barrier,
   durable/workflow restart recovery and Console authorization.
 - Private pre-switch owner-state backup:
-  `/home/swy/services/devspace/backups/v1-recovery-3367d6a-owner-precutover/owner-20261022T051015737170Z`.
+  `/home/operator/services/devspace/backups/v1-recovery-3367d6a-owner-precutover/owner-20261022T051015737170Z`.
   Release activated via independent systemd
   `synrex-v1-recovery-3367d6a-activate.service`: result=success,
   exit=0; owner `devspace.service` PID 3730192 pinned to the new release.

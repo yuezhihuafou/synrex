@@ -177,7 +177,7 @@ injection or observed directly in the live run store:
 The live gateway run store currently contains roughly 4.3k task index records
 and 888 unacknowledged terminal notifications. The sampled notification
 distribution was 875 completed, 8 cancelled, and 5 failed; most belonged to
-`/home/swy/ros2_ws` or `/home/swy/Synrex`.
+`/home/operator/ros2_ws` or `/home/operator/Synrex`.
 
 `pendingNotifications()` sorts terminal notifications oldest-first, while
 `open_workspace` exposes only the first eight. With a large backlog, newly
@@ -516,17 +516,17 @@ every dynamic/runtime relation.
 
 ### Placement and build provenance
 
-Both current nodes advertise `/home/swy/Synrex` and
-`/home/swy/ros2_ws`, so no-rule placement makes a fresh open ambiguous by
+Both current nodes advertise `/home/operator/Synrex` and
+`/home/operator/ros2_ws`, so no-rule placement makes a fresh open ambiguous by
 construction. The gateway configuration now prefers the gateway node for both
 paths while retaining explicit worker override for GPU/simulation work.
 
 The two `ros2_ws` copies are not equivalent: the gateway checkout was observed
-at a newer revision than `swy1`. Placement therefore must not treat
+at a newer revision than `coordinator`. Placement therefore must not treat
 same-looking paths as interchangeable replicas.
 
-A further deployment inconsistency was found on `swy1`: the live service runs
-`/home/swy/Synrex/dist/cli.js` and has compiled multi-node modules that are
+A further deployment inconsistency was found on `coordinator`: the live service runs
+`/home/operator/Synrex/dist/cli.js` and has compiled multi-node modules that are
 absent from the local source tree. The runtime can work, but the node cannot
 reproduce its running binary from that checkout. Candidate node registration
 now reports Synrex version plus an actual runtime build fingerprint, and
@@ -534,7 +534,7 @@ now reports Synrex version plus an actual runtime build fingerprint, and
 without assuming every worker keeps a source checkout.
 
 There is not yet a first-class worker upgrade/data-distribution mechanism.
-Direct SSH from the gateway to `swy1` was not available in the current
+Direct SSH from the gateway to `coordinator` was not available in the current
 environment, and overwriting a dirty worker source tree would be unsafe.
 Multi-node deployment/rolling upgrade therefore remains an open control-plane
 work item.

@@ -1,7 +1,7 @@
 # Project-to-node placement: optional and fail-closed
 
 This is an **opt-in coordinator configuration**, not a claim that every
-ChatGPT Project automatically supplies its identity. The live swy1
+ChatGPT Project automatically supplies its identity. The live coordinator
 coordinator owns public OAuth, state and routing; gateway is an optional,
 independent compute/execution peer. Neither development nor robotics depends
 on gateway being online.
@@ -15,8 +15,8 @@ project really needs a **hard** node pin:
     "projectBindings": [
       {
         "project": "robotics",
-        "node": "swy1",
-        "pathPrefix": "/home/swy/ros2_ws"
+        "node": "coordinator",
+        "pathPrefix": "/home/operator/ros2_ws"
       }
     ]
   }

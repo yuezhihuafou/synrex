@@ -10,7 +10,7 @@ configuration keys, OAuth endpoints, storage files, and service names are
 compatibility interfaces, not a competing brand. Do not change live identities
 without a separately tested, reversible migration.
 
-Product name: **Synrex**. Target direction: **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is verified in source/tests only, not a remote fleet deployment. V3.0 is product direction; package version remains `0.5.0`. **Research Harness is a separate project**, never an implicit dependency.
+Product name: **Synrex**. Target direction: **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is verified in source/tests only, not a remote fleet deployment. V3.0 is product direction; package version is `0.5.1`. **Research Harness is a separate project**, never an implicit dependency.
 
 External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
 

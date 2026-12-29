@@ -10,7 +10,7 @@ proof of a completed ordinary-ChatGPT end-to-end task.
   model API, extra agent, job daemon, database service, or infinite MCP request.
 - Existing SQLite workflow store, command/task receipts, stable workspaces,
   MCP tool schema and `src/ui/workspace-app.tsx` are reused.
-- Source changes use an isolated worktree. Immutable swy1 production and OAuth
+- Source changes use an isolated worktree. Immutable coordinator production and OAuth
   state are not edited by source QA. Release requires a separately verified
   build, authenticated MCP/Host evidence, owner-state backup and reversible
   activation against the actual running release.
@@ -98,7 +98,7 @@ proof of a completed ordinary-ChatGPT end-to-end task.
   workflow ownership and a hashed Host session binding. No implicit
   "newest workflow in directory" binding is allowed.
 
-## Local verification and measured overhead (2026-11-17, swy1)
+## Local verification and measured overhead (2026-11-17, coordinator)
 
 The isolated worktree passed `pnpm build` (exit 0) and the TypeScript check
 `pnpm exec tsc --noEmit -p tsconfig.json` (exit 0). Targeted continuity,
@@ -118,7 +118,7 @@ reported **468 tests: 465 pass, 1 fail, 2 skip** (126.54 s). The sole failure
 is the same Pi sandbox capability restriction. The complete suite was executed,
 but it did **not** pass; do not label it green or waive this environment issue
 as proof of sandbox compatibility. Detailed log:
-`/tmp/synrex-v11-final-full.log` (on swy1).
+`/tmp/synrex-v11-final-full.log` (on coordinator).
 
 Local direct receipt-function benchmark (100 calls per mode, ephemeral SQLite
 workflow, no network, 8 warm-ups) measured:
@@ -138,7 +138,7 @@ manual continues and total Token consumption remain unmeasured.
 **Additional measured run:** With a kernel-capability-aware Pi sandbox test,
 `pnpm test` reported 468 tests: **465 pass, 0 fail, 3 skip**; the 11 subsequent
 script tests passed. The sandbox test was skipped because nested
-`apply-seccomp` user namespaces are forbidden on this swy1 host; it correctly
+`apply-seccomp` user namespaces are forbidden on this coordinator host; it correctly
 **fails** with `DEVSPACE_REQUIRE_PI_SANDBOX=1`. The explicit security gate still
 requires execution on a supported host. Log:
 `/tmp/synrex-continuity-v13-full-20261117.log`. A further full regression is
@@ -149,7 +149,7 @@ changes; the focused integration tests pass.
 zero with **471 tests: 468 pass, 0 fail, 3 skip**, followed by **11/11** passing
 script tests. Log: `/tmp/synrex-continuity-v13-verified-full.log`. One of the
 three skips remains the host-restricted Pi sandbox; the result must not be
-interpreted as successful sandbox enforcement on swy1. The new cases include
+interpreted as successful sandbox enforcement on coordinator. The new cases include
 late durable task/TTY reconciliation, checkpoint task receipts outside recent
 history, and code edits during an asynchronous verification.
 

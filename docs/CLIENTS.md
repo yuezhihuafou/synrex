@@ -1,6 +1,6 @@
 # Connecting AI Clients & Supervising Synrex
 
-Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is verified in source/tests only; remote deployment and real-client acceptance remain separate. Package version remains `0.5.0`.
+Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is verified in source/tests only; remote deployment and real-client acceptance remain separate. Package version is `0.5.1`.
 
 External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
 

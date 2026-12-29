@@ -48,10 +48,23 @@ function testPackedPackageLaunchers(): void {
       "deploy/portable-install.mjs",
       "deploy/portable-service.mjs",
       "deploy/release-lock.yaml",
+      "scripts/fix-node-pty-permissions.mjs",
+      "scripts/ros2-image-snapshot.py",
+      "docs/TRY_SYNREX.md",
+      "examples/public-demo/shipping.test.mjs",
       "pnpm-workspace.yaml",
       "CHANGELOG.md",
       "SECURITY.md",
     ]) assert.ok(existsSync(join(packaged, asset)), "Release archive missing " + asset);
+    for (const internal of ["docs/archive", "config/ops", "deploy/examples", "deploy/owner-ops", ".env", ".git"]) {
+      assert.ok(!existsSync(join(packaged, internal)), "Unexpected operator material in release: " + internal);
+    }
+    const version = JSON.parse(readFileSync(join(packaged, "package.json"), "utf8")).version;
+    for (const guide of ["README.md", "docs/TRY_SYNREX.md", "docs/PORTABLE_DEPLOYMENT.md"]) {
+      const content = readFileSync(join(packaged, guide), "utf8");
+      assert.ok(content.includes("v" + version), "Update the tagged install guide: " + guide);
+      assert.doesNotMatch(content, /portable-install\.mjs --(?:stage|plan|activate) --version [0-9]/);
+    }
     assert.equal(
       readFileSync(join(packaged, "deploy", "release-lock.yaml"), "utf8"),
       readFileSync(join(projectRoot, "pnpm-lock.yaml"), "utf8"),

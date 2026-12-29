@@ -63,8 +63,7 @@ export async function readGatewayArchivedTrace(id:string):Promise<ArchivedTrace>
   try {
     // Fixed command and allowlisted request identifier; SSH is only used for
     // peer diagnostic reads, never for arbitrary browser-supplied shell code.
-    const command = "/home/swy/.nvm/versions/node/v22.22.2/bin/node --no-warnings " +
-      "/home/swy/.local/share/synrex-observability/archive-indexer.mjs trace "+id;
+    const command = 'node --no-warnings "$HOME/.local/share/synrex-observability/archive-indexer.mjs" trace '+id;
     const {stdout}=await exec("ssh",["-o","BatchMode=yes","-o","ConnectTimeout=2","gateway",command],
       {timeout:3500,maxBuffer:1_200_000});
     const result=JSON.parse(stdout) as ArchivedTrace;
@@ -83,8 +82,7 @@ export async function searchGatewayArchive(filter:{start?:string;end?:string;eve
     return {events:[],available:false};
   try {
     // Restrict remote arguments to fixed timestamp and event alphabets.
-    const command = "/home/swy/.nvm/versions/node/v22.22.2/bin/node --no-warnings " +
-      "/home/swy/.local/share/synrex-observability/archive-indexer.mjs search "+
+    const command = 'node --no-warnings "$HOME/.local/share/synrex-observability/archive-indexer.mjs" search '+
       event+" "+start+" "+end;
     const {stdout}=await exec("ssh",["-o","BatchMode=yes","-o","ConnectTimeout=2","gateway",command],
       {timeout:4000,maxBuffer:1_500_000});

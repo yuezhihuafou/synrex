@@ -15,7 +15,7 @@ identical builds on peers, or bundling Research Harness/robotics work.
 
 The last verified release baseline is `v0.3.0`,
 `7c4b39b757e939fbc8ba4524f931f61147a9ef07`. The original dirty
-`/home/swy/DevSpace` and all existing worktrees stay untouched. Run the
+`/home/operator/DevSpace` and all existing worktrees stay untouched. Run the
 integration in a newly created, isolated worktree based on canonical main.
 
 ## P0 — historical feature evidence and selected integration
@@ -58,7 +58,7 @@ garbage collection, or mass merge.
 
 | Environment | Minimum acceptance | Unsupported outcome policy |
 | --- | --- | --- |
-| Linux/swy1 | Clean build, tests, packaged npm CLI + Console HTTP login/health, pinned source manifest, rollback test, public ingress continuity | No production promotion if any blocker |
+| Linux/coordinator | Clean build, tests, packaged npm CLI + Console HTTP login/health, pinned source manifest, rollback test, public ingress continuity | No production promotion if any blocker |
 | Windows peer | Genuine tagged archive or verified transferred archive, isolated side-by-side install, CLI + task lifecycle; existing peer identity not replaced | Report as compatibility-only until actual archive and live peer pass |
 | gateway peer | Actual online negotiated contracts, task ownership after disconnect/rejoin | Keep optional and list offline blocker, never route robot commands elsewhere |
 | macOS | Native installation/service/CLI checks | Report as not validated when no native runner exists |

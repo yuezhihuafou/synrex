@@ -7,14 +7,14 @@ manifest, Git commits and test results, not this document's snapshot.
 
 Multiple ordinary ChatGPT conversations may edit different aspects of the same
 repository concurrently, including Synrex itself, while robotics/research
-conversations rely on swy1's live Synrex MCP. Developing, testing and releasing
+conversations rely on coordinator's live Synrex MCP. Developing, testing and releasing
 Synrex must not casually interrupt other conversations or replay robot actions.
 
-- **swy1** owns the sole public HTTPS MCP/OAuth issuer and production SQLite;
-  robot device operations stay bound to their actual swy1 workspace.
+- **coordinator** owns the sole public HTTPS MCP/OAuth issuer and production SQLite;
+  robot device operations stay bound to their actual coordinator workspace.
 - **gateway** is an optional, independently running execution/compute peer,
   **not** the mandatory Synrex development machine. It may take expensive
-  build/benchmark/ML tasks when useful; its outage cannot break swy1 local work.
+  build/benchmark/ML tasks when useful; its outage cannot break coordinator local work.
 - **Git + independent Worktrees** are code-version authority. Neither a
   conversation, a review snapshot nor a mutable checkout is a released build.
 - Reuse existing workspace IDs, durable task/run IDs, workflow checkpoints,
@@ -26,7 +26,7 @@ Synrex must not casually interrupt other conversations or replay robot actions.
 
 ## Actual baseline, not an instruction to overwrite hosts
 
-At inspection, swy1 production was `20261026-synrex-learning-agy-c148b6a`
+At inspection, coordinator production was `20261026-synrex-learning-agy-c148b6a`
 with source `c148b6a`, while `origin/main` was `d510ba8` (diverged Git
 histories). The independent gateway peer reported `4daea81`; a gateway QA
 worktree also contained `4351ab2` with task redelivery/diagnostics changes.
@@ -38,19 +38,19 @@ The inspected network was:
 
 | Host | Bound address/port | Component | Responsibility |
 | --- | --- | --- | --- |
-| swy1 | 127.0.0.1:7676 | `devspace.service` | public-authoritative MCP/OAuth Core |
-| swy1 | 127.0.0.1:20241 | `cloudflared-devspace.service` | Cloudflare local metrics; public ingress managed separately |
-| swy1 | 127.0.0.1:3001/18960 | `memhub.service`/`memhub-core.service` | optional memory |
-| swy1 | 127.0.0.1:11435 | `devspace-qwen-tunnel.service` | SSH local forwarding to gateway Qwen |
-| gateway | 127.0.0.1:7676 | `devspace.service` | independent peer Core, **not** swy1 production |
-| gateway | 127.0.0.1:7678 | `devspace-swy1-lan-tunnel.service` | SSH forward to swy1:7676 |
-| gateway | 127.0.0.1:3001 | `memhub-swy1-tunnel.service` | SSH forward to swy1 MemHub |
+| coordinator | 127.0.0.1:7676 | `devspace.service` | public-authoritative MCP/OAuth Core |
+| coordinator | 127.0.0.1:20241 | `cloudflared-devspace.service` | Cloudflare local metrics; public ingress managed separately |
+| coordinator | 127.0.0.1:3001/18960 | `memhub.service`/`memhub-core.service` | optional memory |
+| coordinator | 127.0.0.1:11435 | `devspace-qwen-tunnel.service` | SSH local forwarding to gateway Qwen |
+| gateway | 127.0.0.1:7676 | `devspace.service` | independent peer Core, **not** coordinator production |
+| gateway | 127.0.0.1:7678 | `devspace-coordinator-lan-tunnel.service` | SSH forward to coordinator:7676 |
+| gateway | 127.0.0.1:3001 | `memhub-coordinator-tunnel.service` | SSH forward to coordinator MemHub |
 | gateway | 127.0.0.1:11435 | `devspace-local-operator.service` | local model |
 | gateway | 127.0.0.1:1089 | `synrex-agy-socks.service` | optional AGY SOCKS |
 
-The gateway Cloudflare public tunnel is **disabled** while swy1 owns ingress.
+The gateway Cloudflare public tunnel is **disabled** while coordinator owns ingress.
 Do not disable the working private SSH relay because it looks redundant. Old
-benchmark/diagnostic listeners on swy1 (observed 8769, 8771, 8783) must be
+benchmark/diagnostic listeners on coordinator (observed 8769, 8771, 8783) must be
 identified before retirement, never killed blindly. Cloudflare runs with a
 token and its remotely configured ingress mapping was not verified locally.
 
@@ -76,10 +76,10 @@ the report look green.
 ### 1. Observe local network ownership and active production tasks
 
 ```sh
-python3 scripts/synrex-p0.py network --node swy1 --probe
+python3 scripts/synrex-p0.py network --node coordinator --probe
 # On gateway, against a matching checked-out copy of this source:
 python3 scripts/synrex-p0.py network --node gateway --probe
-python3 scripts/synrex-p0.py release-check --node swy1
+python3 scripts/synrex-p0.py release-check --node coordinator
 ```
 
 `config/ops/network-topology.json` records **expected** port owners, tunnel
@@ -139,10 +139,10 @@ In stable mode, independently running durable task units survive Core
 restart; new MCP requests pause and accepted HTTP requests must drain.
 In legacy mode, known live tasks still block direct restart.
 
-**The first swy1 cutover was completed on 2026-10-26.** The original
+**The first coordinator cutover was completed on 2026-10-26.** The original
 Core now listens on :7677 and the independent stable ingress owns :7676.
 The steps below remain the required procedure for another host or recovery,
-not instructions to repeat the first cutover on swy1.
+not instructions to repeat the first cutover on coordinator.
 
 1. Verify the Cloudflare remote ingress mapping and current service owner.
 2. Run the ingress on disposable QA ports against a fresh isolated Core/OAuth
@@ -170,7 +170,7 @@ not instructions to repeat the first cutover on swy1.
    a shell write or physical robot action blindly.
 
 This controller handshake is tested with the local fake Core and mocked
-activation logic, **not** deployed to the public swy1 endpoint. Verify the
+activation logic, **not** deployed to the public coordinator endpoint. Verify the
 one-time ingress port cutover, exact systemd environment and authenticated
 client behavior before relying on it. Socket permissions are one layer of
 local owner authority; they do not replace production OAuth.
@@ -218,7 +218,7 @@ commit that does not contain the running production source, or a candidate
 with missing/changed immutable build assets. It runs the project build,
 supported regression tests and isolated OAuth/MCP/Console ingress checks
 before creating an immutable release under
-`/home/swy/services/devspace/releases/synrex-main-<SHA>`.
+`/home/operator/services/devspace/releases/synrex-main-<SHA>`.
 The `--check` result is reusable: `--deploy` validates the same immutable
 package instead of rebuilding or overwriting it.
 
@@ -304,8 +304,8 @@ runtime owner.
 | Concurrent Console/Mem/Subagent development | 3 independent Worktrees, no overwritten dirty files, selected commits integrated once | inventory and static integration plan implemented; full convergence pending |
 | Concurrent release requests | second operation refused without modifying unit/drop-in | isolated mocked systemd test |
 | Upgrade during durable robot simulation | task remains a separate systemd unit, ID and run receipt survive Core restart | stable-mode guard implemented; repeated real-client release test required |
-| Stable ingress handoff | no failures for new requests during bounded planned restart, active requests drain, single writer | first swy1 cutover completed; Core port :7677 / ingress :7676 live, subsequent Core upgrade test required |
-| Cloudflare/SSH/GPU peer | swy1 works with gateway offline; no duplicate public OAuth, no port conflict | live inventory partial; fault injection pending |
+| Stable ingress handoff | no failures for new requests during bounded planned restart, active requests drain, single writer | first coordinator cutover completed; Core port :7677 / ingress :7676 live, subsequent Core upgrade test required |
+| Cloudflare/SSH/GPU peer | coordinator works with gateway offline; no duplicate public OAuth, no port conflict | live inventory partial; fault injection pending |
 | Console observability | actual process/port/tunnel + request/task/run causal timeline, unknowns labeled | core historical diagnostics exist; P0 inventory not yet wired to UI |
 | LayerFS | meaningful measured advantage versus Git Worktree | deliberately deferred |
 
@@ -321,7 +321,7 @@ python3 -m unittest discover -s tests -p 'test_release_provenance.py' -v
 pnpm typecheck && pnpm build
 ```
 
-**Promotion rule:** no public Tunnel/port migration, OAuth migration or swy1
+**Promotion rule:** no public Tunnel/port migration, OAuth migration or coordinator
 restart solely because these source and QA tests pass. First reconcile the
 canonical `main` versus the actual pinned production source and the retained
 gateway unique commits, preserve the owner-state backup, and exercise the

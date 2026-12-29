@@ -56,4 +56,4 @@ the full `project` tool.
   overwrites protected architecture. Reopen the workspace to discover a
   newly promoted Skill.
 - SQL state upgrades occur on the candidate's state database when first
-  opened. No live swy1 service is modified by changing a development worktree.
+  opened. No live coordinator service is modified by changing a development worktree.

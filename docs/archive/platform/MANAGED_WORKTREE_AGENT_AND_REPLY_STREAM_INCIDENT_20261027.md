@@ -7,7 +7,7 @@ identified Synrex Core restart or subagent execution failure.
 
 ## Verified at the time of the incident
 
-- Actual pinned production Core remained `2b0ffcfe97f0`; the swy1
+- Actual pinned production Core remained `2b0ffcfe97f0`; the coordinator
   `devspace.service` and independent `synrex-ingress.service` retained their
   existing PIDs and loopback port ownership (7677/7676). Cloudflare was active.
 - Diagnostic MCP requests between 15:49 and 15:52 returned HTTP 200. No

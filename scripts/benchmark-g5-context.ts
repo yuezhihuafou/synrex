@@ -73,7 +73,7 @@ const manager = new LocalAgentManager({
   contextPacks,
   drivers: [new AntigravityLocalAgentDriver({
     ...process.env, ANTIGRAVITY_MODEL: model,
-    ANTIGRAVITY_COMMAND: process.env.ANTIGRAVITY_COMMAND ?? "/home/swy/.local/bin/agy",
+    ANTIGRAVITY_COMMAND: process.env.ANTIGRAVITY_COMMAND ?? "agy",
   })],
   pool: new LocalAgentRuntimePool(),
   loadProfiles: async () => [],

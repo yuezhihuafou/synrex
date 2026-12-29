@@ -2,7 +2,7 @@
 
 Evidence date: 2026-11-15 (UTC+08:00). This is an **acceptance
 record**, not evidence that every optional peer has been upgraded.
-Published v0.4.0 source/tag and active swy1 Owner Core/Console are
+Published v0.4.0 source/tag and active coordinator Owner Core/Console are
 `692a77cabdccdaf3b5abe1788a5bbde87a8a9c9c`.
 
 ## Verified native packaging
@@ -16,7 +16,7 @@ Published v0.4.0 source/tag and active swy1 Owner Core/Console are
   that package to an isolated user prefix and checked packaged entrypoints.
 - Archive: `synrex-0.4.0.tgz`, 4,336,153 bytes, SHA-256
   `3339bb19db7d09731a0d51b0f80a375de1b29120e3ece38e701aab7f36c0f2b5`.
-- Real Windows laptop: the package was downloaded on swy1, hashed, moved
+- Real Windows laptop: the package was downloaded on coordinator, hashed, moved
   over a **temporary** LAN-only file endpoint because direct GitHub archive
   download timed out; it was staged and activated in a separate
   `portable-installer-qa/portable-staged-v04` user directory. The
@@ -45,12 +45,12 @@ Published v0.4.0 source/tag and active swy1 Owner Core/Console are
 
 | Host / boundary | Observed evidence | Decision |
 | --- | --- | --- |
-| swy1 Owner | Active pinned v0.4.0 Core and independently synced Console, public ingress and OAuth verified during v0.4 release | **Production ready** |
+| coordinator Owner | Active pinned v0.4.0 Core and independently synced Console, public ingress and OAuth verified during v0.4 release | **Production ready** |
 | Native macOS test runner | Published v0.4.0 package workflow successful | **Native CI accepted**; no separate owner Mac device deployed |
 | Native Windows test runner | Published v0.4.0 package workflow successful | **Native CI accepted** |
 | Windows laptop local install | v0.4.0 staged and activated in isolated prefix; CLI doctor on legacy config successful | **Local package accepted**, not the live peer |
 | Windows live node | Online but still reports v0.1.0. Its `DevSpace.WinLaptop` scheduled task is `Ready` with a historical nonzero LastTaskResult, while a separate old CLI process is active. | **Do not interrupt** until task ownership, safe migration and rollback from old peer state are independently established |
-| gateway | Directory shows offline v0.1.0; from swy1 on registered 192.168.5.9, ARP neighbor fails, ICMP reports host unreachable, SSH times out | **External LAN/host blocker**; not fixable by guessing Synrex node configuration or switching Owner |
+| gateway | Directory shows offline v0.1.0; from coordinator on registered 192.0.2.20, ARP neighbor fails, ICMP reports host unreachable, SSH times out | **External LAN/host blocker**; not fixable by guessing Synrex node configuration or switching Owner |
 | Ordinary ChatGPT app disconnect | No controlled physical UI disconnection or new-chat interruption during a live user engineering task | **Not yet claimed** |
 
 ## Safety and next executable gates
@@ -64,7 +64,7 @@ Published v0.4.0 source/tag and active swy1 Owner Core/Console are
    only active remote tool process without verified out-of-band recovery.
 2. **gateway rejoin** requires physical/power/switch/cable or host
    network recovery first. After its address is reachable, verify actual
-   peer contracts and task ownership; leave swy1 as single public Owner.
+   peer contracts and task ownership; leave coordinator as single public Owner.
 3. **Real ChatGPT UI interruption acceptance** requires a new
    conversation/client session or deliberate link interruption, then
    re-reading persisted task IDs, side effects, Git state and checkpoints.

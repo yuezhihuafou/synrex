@@ -86,7 +86,7 @@ PUBLISH BLOCKED: git ls-remote failed: fatal: unable to access 'https://github.c
 用户只授权此隔离分支的本地提交，因此没有整合 main，也没有运行会遍历禁止目录的跨工作树扫描。对明确文件清单执行 git add 后得到：
 
 ```text
-fatal: Unable to create '/home/pc/projects/Synrex/.git/worktrees/synrex-e0-hardened/index.lock': Read-only file system
+fatal: Unable to create '/home/operator/projects/Synrex/.git/worktrees/synrex-e0-hardened/index.lock': Read-only file system
 EXIT_CODE=128
 ```
 

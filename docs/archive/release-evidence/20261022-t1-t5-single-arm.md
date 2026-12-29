@@ -9,14 +9,14 @@ connector or host-level identical model/effort recording was available.
 ## Fixed test conditions
 
 - Owner source: current pinned production `20261022-synrex-v1-recovery-3367d6a`.
-- T1–T3 isolation: `ws_0d92d61ad1`, source commit
+- T1–T3 isolation: `ws_example`, source commit
   `cbcf1df20170a46910910f2ce5afbb0312651008`, isolated checkout
-  `/home/swy/.devspace/worktrees/DevSpace-7d956279`.
+  `/home/operator/.devspace/worktrees/DevSpace-7d956279`.
 - The final experimental edits live only in the isolated worktree commit
   `b33d66b42921e50309729b1d2d4dfd7789ff918a`; they were not merged
   or deployed to production.
 - Gateway peer T5: connected gateway workspace
-  `ws_31b78748e6dc0bf631bb`, independent from swy1 owner.
+  `ws_example`, independent from coordinator owner.
 
 | Case | Task and independent verification | Actual outcome |
 | --- | --- | --- |

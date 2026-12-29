@@ -25,7 +25,7 @@ def simple_manifest():
     return {
         "schema": 1,
         "endpoints": [
-            {"id": "owner", "node": "swy1", "bind": "127.0.0.1", "port": 7676,
+            {"id": "owner", "node": "coordinator", "bind": "127.0.0.1", "port": 7676,
              "unit": "devspace.service", "expected": "active", "probe": "/healthz"},
             {"id": "peer", "node": "gateway", "bind": "127.0.0.1", "port": 7676,
              "unit": "devspace.service", "expected": "active"},
@@ -44,8 +44,8 @@ class P0Tests(unittest.TestCase):
 
     def test_stable_ingress_reassigns_legacy_port_without_duplicate_listener(self):
         manifest = simple_manifest()
-        manifest["endpoints"][0]["id"] = "swy1-core"
-        manifest["links"][0]["to"] = "swy1-core"
+        manifest["endpoints"][0]["id"] = "coordinator-core"
+        manifest["links"][0]["to"] = "coordinator-core"
         manifest["stableIngress"] = {
             "listenPort": 7676, "ingressUnit": "synrex-ingress.service",
             "corePort": 7677, "coreUnit": "devspace.service",
@@ -54,19 +54,19 @@ class P0Tests(unittest.TestCase):
             {"bind": "127.0.0.1", "port": 7676, "unit": "synrex-ingress.service"},
             {"bind": "127.0.0.1", "port": 7677, "unit": "devspace.service"},
         ]), patch.object(p0, "service_status", return_value="active"):
-            output = p0.network_inventory(manifest, "swy1", stable_ingress=True)
+            output = p0.network_inventory(manifest, "coordinator", stable_ingress=True)
         self.assertEqual(output["violations"], 0)
-        self.assertEqual({e["id"] for e in output["endpoints"]}, {"swy1-core", "swy1-stable-ingress"})
+        self.assertEqual({e["id"] for e in output["endpoints"]}, {"coordinator-core", "coordinator-stable-ingress"})
 
     def test_stable_ingress_requires_explicit_owner_layout(self):
         with self.assertRaisesRegex(ValueError, "public owner"):
             p0.network_inventory(simple_manifest(), "gateway", stable_ingress=True)
         with self.assertRaisesRegex(ValueError, "Missing explicitly"):
-            p0.network_inventory(simple_manifest(), "swy1", stable_ingress=True)
+            p0.network_inventory(simple_manifest(), "coordinator", stable_ingress=True)
 
     def test_collision_detects_wildcard_and_reused_port(self):
         manifest = simple_manifest()
-        manifest["endpoints"].append({"id": "oops", "node": "swy1", "bind": "0.0.0.0",
+        manifest["endpoints"].append({"id": "oops", "node": "coordinator", "bind": "0.0.0.0",
                                        "port": 7676, "unit": "unwanted.service"})
         self.assertIn("port collision owner / oops", p0.validate_manifest(manifest))
 
@@ -86,7 +86,7 @@ class P0Tests(unittest.TestCase):
             {"bind": "127.0.0.1", "port": 7678, "unit": "relay.service"},
         ]
         status.side_effect = lambda name: "inactive" if name == "cloudflared.service" else "active"
-        a = p0.network_inventory(simple_manifest(), "swy1")
+        a = p0.network_inventory(simple_manifest(), "coordinator")
         b = p0.network_inventory(simple_manifest(), "gateway")
         self.assertEqual(a["violations"], 0)
         self.assertEqual(b["violations"], 0)
@@ -95,39 +95,39 @@ class P0Tests(unittest.TestCase):
     @patch.object(p0, "listen_sockets")
     def test_unexpected_wildcard_bind_is_not_accepted(self, sockets, _status):
         sockets.return_value = [{"bind": "0.0.0.0", "port": 7676, "unit": "devspace.service"}]
-        output = p0.network_inventory(simple_manifest(), "swy1")
+        output = p0.network_inventory(simple_manifest(), "coordinator")
         self.assertEqual(output["endpoints"][0]["status"], "unexpected_wildcard_bind")
 
     @patch.object(p0, "service_status", return_value="active")
     @patch.object(p0, "listen_sockets", return_value=None)
     def test_unobservable_socket_is_unknown_not_healthy(self, _sockets, _status):
-        output = p0.network_inventory(simple_manifest(), "swy1")
+        output = p0.network_inventory(simple_manifest(), "coordinator")
         self.assertEqual(output["endpoints"][0]["status"], "unknown_sockets")
 
     @patch.object(p0, "active_durable_units", return_value=["devspace-task-a.service"])
     @patch.object(p0, "service_status", return_value="active")
-    @patch.object(p0, "network_inventory", return_value={"endpoints": [{"id": "swy1-core", "status": "ok"}], "manifestConflicts": []})
+    @patch.object(p0, "network_inventory", return_value={"endpoints": [{"id": "coordinator-core", "status": "ok"}], "manifestConflicts": []})
     def test_release_refuses_known_busy_task(self, _network, _status, _tasks):
-        status = p0.release_readiness(simple_manifest(), "swy1")
+        status = p0.release_readiness(simple_manifest(), "coordinator")
         self.assertFalse(status["readyForRestart"])
         self.assertEqual(status["inFlightHttpRequests"], "not_measured_by_preflight")
 
     @patch.object(p0, "active_durable_units", return_value=["devspace-task-robot.service"])
     @patch.object(p0, "service_status", return_value="active")
     @patch.object(p0, "network_inventory", return_value={"endpoints": [
-        {"id": "swy1-core", "status": "ok"}, {"id": "swy1-stable-ingress", "status": "ok"},
+        {"id": "coordinator-core", "status": "ok"}, {"id": "coordinator-stable-ingress", "status": "ok"},
     ], "manifestConflicts": []})
     def test_stable_ingress_allows_detached_tasks_after_network_verified(self, _network, _status, _tasks):
-        status = p0.release_readiness(simple_manifest(), "swy1", stable_ingress=True)
+        status = p0.release_readiness(simple_manifest(), "coordinator", stable_ingress=True)
         self.assertTrue(status["readyForRestart"])
         self.assertEqual(status["activeDurableTaskUnits"], ["devspace-task-robot.service"])
         self.assertTrue(status["stableIngress"])
 
     @patch.object(p0, "active_durable_units", return_value=[])
     @patch.object(p0, "service_status", return_value="active")
-    @patch.object(p0, "network_inventory", return_value={"endpoints": [{"id": "swy1-core", "status": "health_failed"}], "manifestConflicts": []})
+    @patch.object(p0, "network_inventory", return_value={"endpoints": [{"id": "coordinator-core", "status": "health_failed"}], "manifestConflicts": []})
     def test_release_refuses_unhealthy_network(self, _network, _status, _tasks):
-        self.assertFalse(p0.release_readiness(simple_manifest(), "swy1")["readyForRestart"])
+        self.assertFalse(p0.release_readiness(simple_manifest(), "coordinator")["readyForRestart"])
 
     def test_worktree_inventory_is_read_only_and_find_pending_changes(self):
         with tempfile.TemporaryDirectory(prefix="synrex-p0-") as temp:

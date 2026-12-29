@@ -8,24 +8,24 @@ RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY scripts/fix-node-pty-permissions.mjs scripts/
 RUN pnpm install --frozen-lockfile
 
-COPY . .
+RUN useradd -m -s /bin/bash synrex
+COPY --chown=synrex:synrex . .
 RUN pnpm build
 
-RUN useradd -m -s /bin/bash synrex \
-  && mkdir -p /home/synrex/demo-workspace /home/synrex/.config/devspace /home/synrex/.local/share/devspace \
+RUN mkdir -p /home/synrex/demo-workspace \
   && cp -r /app/examples/public-demo /home/synrex/demo-workspace/public-demo \
   && git -C /home/synrex/demo-workspace/public-demo init \
   && git -C /home/synrex/demo-workspace/public-demo config user.name "Synrex Demo" \
   && git -C /home/synrex/demo-workspace/public-demo config user.email "demo@synrex.local" \
   && git -C /home/synrex/demo-workspace/public-demo add -A \
   && git -C /home/synrex/demo-workspace/public-demo commit -m "init demo fixture" \
-  && chown -R synrex:synrex /home/synrex /app
+  && chown -R synrex:synrex /home/synrex
 
 USER synrex
 ENV HOME=/home/synrex
 EXPOSE 7676
 
-ENTRYPOINT ["node", "/app/dist/cli.js"]
-CMD ["serve"]
+CMD ["node", "scripts/demo.mjs"]

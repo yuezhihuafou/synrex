@@ -3,8 +3,8 @@
 ## Source identities and isolation
 
 - Baseline: canonical `origin/main` = `a49b2d5bf2c268ec1acde2c89baf94a6e71837d0`
-  at isolated swy1 worktree `DevSpace-94b56b49`.
-- Pinned swy1 service: `20261026-synrex-learning-agy-c148b6a`,
+  at isolated coordinator worktree `DevSpace-94b56b49`.
+- Pinned coordinator service: `20261026-synrex-learning-agy-c148b6a`,
   source `c148b6a331fd8162b6bc32b5fbff6aa11172155c`; **not modified**.
 - Media origin: gateway `feat/gateway-parallel-v1` =
   `a3333d142b96c0d8624e0789c1e5ac14d71e3e26`, imported through a

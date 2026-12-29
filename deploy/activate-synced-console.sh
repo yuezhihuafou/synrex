@@ -16,7 +16,7 @@ systemctl --user is-active --quiet devspace.service
 systemctl --user is-active --quiet "$service"
 test -d "$candidate" && test ! -L "$candidate"
 candidate=$(realpath "$candidate")
-case "$candidate" in /home/swy/services/devspace/releases/*) ;; *)
+case "$candidate" in ${HOME}/services/devspace/releases/*) ;; *)
   echo 'CONSOLE_BLOCKED candidate is not a pinned Owner release' >&2; exit 75 ;;
 esac
 test -f "$candidate/release-manifest.json"

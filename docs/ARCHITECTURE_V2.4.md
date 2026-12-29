@@ -1,6 +1,6 @@
 # Synrex V2.4 Architecture & Context Specification
 
-> **Status:** V2.4 architecture reference; policy-port and plane changes describe this source candidate, not a new production deployment. Wave 1 adds source/test-verified V3.0-direction composition, not remote fleet deployment. Package version remains `0.5.0`. Fleet details below are anonymized historical examples with their 2026-12-08 context.
+> **Status:** V2.4 architecture reference; policy-port and plane changes describe this source candidate, not a new production deployment. Wave 1 adds source/test-verified V3.0-direction composition, not remote fleet deployment. Package version is `0.5.1`. Fleet details below are anonymized historical examples with their 2026-12-08 context.
 > **Scope:** Authoritative architectural reference for humans and AI agents (Codex, Antigravity/Gemini, Claude, ChatGPT) working on Synrex.
 
 ---

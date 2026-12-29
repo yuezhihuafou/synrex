@@ -37,7 +37,7 @@ not a Synrex feature backlog to merge wholesale.
 
 | Work category | Action / boundary |
 | --- | --- |
-| Original `/home/swy/DevSpace` checkout | **Keep untouched**: old development HEAD plus tracked/untracked Tunnel and other project data. Do not reset or use for release packaging |
+| Original `/home/operator/DevSpace` checkout | **Keep untouched**: old development HEAD plus tracked/untracked Tunnel and other project data. Do not reset or use for release packaging |
 | `DevSpace-0d39e6ed` historical large Core work | Preserve; most source edits have equivalent newer implementations; do not regress OAuth/learning safety by copying old files |
 | `DevSpace-4fe5d08e`, `DevSpace-9a802929` learning experiments | Main has richer learning notes and evidence checks; retain older prototypes as reference only |
 | `DevSpace-9dd8e068` Console operating experiments | Selected **release mismatch/stale snapshot protection**; other network/topology collectors remain standalone, unverified experiments rather than automatic privileged Core operations |
@@ -77,6 +77,6 @@ This integration is not a pass receipt. No full multi-host release claim is
 allowed until clean-source CI, source/package/console tests, pinned deployment,
 rollback and actual peer checks pass. **At initial audit Windows was online
 but on v0.1.0, gateway offline on v0.1.0 and macOS untested.** These hosts
-must not be reported as synchronized merely because swy1 ships a newer Core.
+must not be reported as synchronized merely because coordinator ships a newer Core.
 Real ChatGPT task continuation and model reasoning behavior are separate
 acceptance tests, not implied by local unit tests.

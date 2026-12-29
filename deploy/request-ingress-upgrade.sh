@@ -4,7 +4,7 @@ set -euo pipefail
 candidate=${1:?Usage: request-ingress-upgrade.sh <verified-immutable-main-release>}
 test -f "$candidate/deploy/upgrade-owner-ingress.sh"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-backup="/home/swy/services/devspace/backups/ingress-upgrade-$stamp"
+backup="${HOME}/services/devspace/backups/ingress-upgrade-$stamp"
 mkdir -p "$backup"
 chmod 700 "$backup"
 systemd-run --user --collect --unit="synrex-ingress-upgrade-$stamp" \

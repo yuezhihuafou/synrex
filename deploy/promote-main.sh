@@ -27,7 +27,7 @@ if test "$mode" = --status; then
   fi
   source_sha=$(git rev-parse --verify HEAD)
   main_sha=$(git ls-remote --exit-code origin refs/heads/main | awk '$2=="refs/heads/main"{print $1}')
-  active_path=$(systemctl --user show devspace.service -p ExecStart | grep -oE '/home/swy/services/devspace/releases/[^ ;]+/dist/cli.js' | head -1)
+  active_path=$(systemctl --user show devspace.service -p ExecStart | grep -oE "/[^ ;]+/services/devspace/releases/[^ ;]+/dist/cli.js" | head -1)
   if test -z "$active_path" || test -z "$main_sha"; then
     echo 'PROMOTION_BLOCKED missing pinned owner or canonical main' >&2
     exit 75
@@ -70,10 +70,10 @@ if ! flock -n 8; then
   echo 'PROMOTION_BLOCKED another owner release transaction is already running' >&2
   exit 75
 fi
-base=/home/swy/services/devspace
+base=${HOME}/services/devspace
 release_root="$base/releases"
 backup_root="$base/backups"
-node=/home/swy/.nvm/versions/node/v22.22.2/bin/node
+node=$(command -v node)
 command -v pnpm >/dev/null
 test -f deploy/activate-owner-release.sh
 test -f scripts/synrex-release-provenance.py
@@ -109,7 +109,7 @@ if ! python3 deploy/check-main-ci.py "$source_sha"; then
   echo 'PROMOTION_BLOCKED public main CI is not successful' >&2
   exit 75
 fi
-active_path=$(systemctl --user show devspace.service -p ExecStart | grep -oE '/home/swy/services/devspace/releases/[^ ;]+/dist/cli.js' | head -1)
+active_path=$(systemctl --user show devspace.service -p ExecStart | grep -oE "/[^ ;]+/services/devspace/releases/[^ ;]+/dist/cli.js" | head -1)
 if test -z "$active_path"; then
   echo 'PROMOTION_BLOCKED actual pinned Core path not found' >&2
   exit 75
@@ -130,8 +130,8 @@ target="$release_root/$release_id"
 backup="$backup_root/$release_id-$suffix"
 dispatch() {
   python3 deploy/backup-owner-state.py \
-    --state-dir /home/swy/.local/share/devspace-cutover-20261018 \
-    --config-dir /home/swy/.devspace-cutover-20261018 \
+    --state-dir ${HOME}/.local/share/devspace-cutover-20261018 \
+    --config-dir ${HOME}/.devspace-cutover-20261018 \
     --destination "$backup" --keep 30 >"$backup/backup-receipt.txt"
   # The worker inherits FD 8, so the rollback-safe activation retains the
   # SAME lock rather than opening a second descriptor and deadlocking itself.

@@ -36,7 +36,7 @@ In the fetched repository use `git rev-list --left-right --count origin/main...R
 | `profile` | 66 / 9 | Current Console covers deployment identity and most observer intent. Preserve public-prefix and media alias changes as candidate references; stage-specific probes are superseded. |
 | `windows` | 66 / 29 | Adapt the startup fix. Keep Group tray, supervisor, native artifact and public-prefix changes available for native compatibility qualification. Standard portable install is current. |
 | `release/latest-20261023` | 124 / 2 | Historical public baseline with a replayed patch and merge; no release source to replay. |
-| `release/production-swy1-20261024` and `release/synrex-0.1.0-public` | 132 / 0 each | Ancestor snapshots; retain provenance. |
+| `release/production-coordinator-20261024` and `release/synrex-0.1.0-public` | 132 / 0 each | Ancestor snapshots; retain provenance. |
 | `release/verge-0.1.0` | 182 / 15 | Legacy package identity, CI and docs. Evaluate useful fixture refinements against current lifecycle tests; do not revive Verge packaging. |
 | `synrex/quality-closure-20261021` | 151 / 0 | Historical T1–T5 scope/evidence already in lineage. |
 | `synrex/trial-20261022` | 138 / 0 | Ancestor trace experiment; evidence, not a stable package target. |

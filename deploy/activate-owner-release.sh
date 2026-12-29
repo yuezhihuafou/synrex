@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Rollback-safe switch of an already-built, isolated swy1 production release.
+# Rollback-safe switch of an already-built, isolated coordinator production release.
 # Run from a user systemd transient service, not inside the MCP process.
 set -euo pipefail
 candidate=${1:?Usage: activate-owner-release.sh <pinned-release> <backups-dir>}
 backup_root=${2:?Usage: activate-owner-release.sh <pinned-release> <backups-dir>}
-release_repo=${SYNREX_RELEASE_REPO:-/home/swy/DevSpace}
+release_repo=${SYNREX_RELEASE_REPO:-${HOME}/DevSpace}
 service=devspace.service
 dropdir="$HOME/.config/systemd/user/$service.d"
 dropin="$dropdir/90-owner-pinned-release.conf"
@@ -70,7 +70,7 @@ if test -n "$ingress_socket"; then
   listen_port=7677
   stable_args=(--stable-ingress)
 fi
-if ! python3 "$candidate/scripts/synrex-p0.py" release-check --node swy1 "${stable_args[@]}" \
+if ! python3 "$candidate/scripts/synrex-p0.py" release-check --node coordinator "${stable_args[@]}" \
   --manifest "$candidate/config/ops/network-topology.json" \
   >"$backup_root/preflight.json"; then
   echo "OWNER_RELEASE_BLOCKED busy tasks or production network mismatch; inspect $backup_root/preflight.json" >&2
@@ -186,7 +186,7 @@ if ! python3 "$candidate/scripts/synrex-release-provenance.py" \
   echo 'OWNER_RELEASE_BLOCKED main advanced during drain; restarting would be stale' >&2
   exit 75
 fi
-node="/home/swy/.nvm/versions/node/v22.22.2/bin/node"
+node="$(command -v node)"
 changed=true
 cat > "$dropin.tmp" <<EOF
 [Service]

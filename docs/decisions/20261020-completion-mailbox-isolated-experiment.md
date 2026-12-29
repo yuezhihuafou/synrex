@@ -1,6 +1,6 @@
 # ADR: Completion Mailbox and final dependency barrier (isolated experiment)
 
-Status: **integrated into a swy1 production release candidate**. This ADR
+Status: **integrated into a coordinator production release candidate**. This ADR
 records the original isolated experiment from commit `3415410` (based on
 `1c2e181`) and its verified behavior. Source integration and QA alone are
 not evidence of production activation: confirm the immutable pinned
@@ -50,7 +50,7 @@ the running task and truthful pending status.
    GPT client supplies the session key before shipping to other users.
 6. The source peer currently inspects local durable tasks. A remote peer can
    mail task events alongside later tools routed to that peer, but **a gateway
-   completion cannot yet be pushed automatically into an unrelated swy1 tool
+   completion cannot yet be pushed automatically into an unrelated coordinator tool
    response**. Add a peer event channel only after real gateway QA.
 
 ## Final task barrier

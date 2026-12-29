@@ -38,7 +38,7 @@ HTTP tool invocation, successful and failed reads, remote handle rewriting,
 ordinary client regression, short command receipt merging, timeout and
 wrong-handle handling, and typecheck. These are not Gemini model evaluations.
 
-Local candidate evidence on swy1: 87 focused server/profile/routing tests
+Local candidate evidence on coordinator: 87 focused server/profile/routing tests
 passed before the final timer typing correction; TypeScript compilation passed
 after correction. A separate authenticated HTTP test with the compiled durable
 runner available passed, including the 3-second command result in the same MCP

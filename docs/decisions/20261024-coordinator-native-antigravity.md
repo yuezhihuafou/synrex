@@ -1,10 +1,10 @@
-# swy1: native Antigravity execution on Ubuntu 24.04
+# coordinator: native Antigravity execution on Ubuntu 24.04
 
 Status: isolated Synrex implementation and host prerequisite, 2026-10-24.
 
 ## Root cause
 
-On `swy1` (Ubuntu 24.04, kernel `7.0.0-38-generic`),
+On `coordinator` (Ubuntu 24.04, kernel `7.0.0-38-generic`),
 `kernel.apparmor_restrict_unprivileged_userns=1` and `/usr/bin/bwrap`
 had no attached AppArmor user-namespace profile. The kernel allowed an
 empty user namespace (`unshare -U`), but denied the UID map required by

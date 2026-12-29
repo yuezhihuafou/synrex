@@ -31,12 +31,12 @@ take precedence over this document.
   latency delta. Focused tests 8/8 passed, typecheck passed.
 
 - The new ordinary ChatGPT conversation successfully called the connected
-  Synrex MCP, reopened `/home/swy/DevSpace`, inspected
+  Synrex MCP, reopened `/home/operator/DevSpace`, inspected
   `wf_d8ec6462633c505e20431c3c` revision 3, and found current live
   developer HEAD `12a4486` differs from the prior saved `211b2e3`.
   **Real fresh-conversation read-side takeover succeeded.** This does not
   show that ChatGPT autonomously resumes after a turn ends.
-- Production is newer than the 2026-10-21 entries below: swy1 is actually
+- Production is newer than the 2026-10-21 entries below: coordinator is actually
   running pinned `20261022-synrex-efficiency-v1-147af0e` (source
   `147af0e`); gateway is online on the older but tool-compatible build.
   The newer version already implements bounded multi-file read and
@@ -58,14 +58,14 @@ take precedence over this document.
 
 ## Verified starting state
 
-- swy1 development checkout: `/home/swy/DevSpace`,
+- coordinator development checkout: `/home/operator/DevSpace`,
   `synrex/quality-closure-20261021` at `d9b576b`, clean **before** this
   engineering session. Preserve later changes.
-- swy1 live owner: `devspace.service` runs immutable
+- coordinator live owner: `devspace.service` runs immutable
   `20261021-synrex-reliability-v3`; release manifest identifies source
   `d9b576bc4272a6af3cdca7f503ded2a18e243d93`.
   Never use mutable `pnpm deploy:live`.
-- swy1/gateway live node registry: both online, runtime contracts 17/17;
+- coordinator/gateway live node registry: both online, runtime contracts 17/17;
   Windows offline 13/17 (optional). Gateway **development checkout** was
   `4f219da` with 119 modified/untracked entries: it is **not** the running
   gateway release. Do not reset or deploy that dirty checkout. Its old
@@ -154,7 +154,7 @@ or unpaired shell latency as a 20% GPT productivity gain.
   `20261021-synrex-v1-progress-3974a10` passed the full 294/0/1
   regression and isolated 17-tool HTTP MCP/OAuth/Console QA, live
   `workflow_status` and backup-backed activation. The incremental
-  **current swy1 production** release is
+  **current coordinator production** release is
   `20261021-synrex-v1-progress-legacy-v2-020ec03` (source `020ec03`),
   which passed full 296/0/1 regression, package smoke, repeat isolated
   authenticated QA, owner-state backup and live postflight. gateway remains

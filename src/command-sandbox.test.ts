@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { prepareSandboxedCommand, probeCommandSandbox, SandboxUnavailableError, sandboxCommandLine } from "./command-sandbox.js";
@@ -18,7 +18,7 @@ test("explicit sandbox rejects unsupported platform, missing bwrap, unsafe roots
   const base = { command: "/bin/true", args: [], workspaceRoot: root, profile: "bwrap-readonly" as const };
   assert.throws(() => prepareSandboxedCommand({ ...base, platform: "darwin" }), SandboxUnavailableError);
   assert.throws(() => prepareSandboxedCommand({ ...base, probe: () => ({ available: false, reason: "missing bwrap" }) }), /missing bwrap/);
-  for (const workspaceRoot of ["/", "/home", "/home/pc", "/nonexistent-sandbox-root"]) assert.throws(() => prepareSandboxedCommand({ ...base, workspaceRoot }), SandboxUnavailableError);
+  for (const workspaceRoot of ["/", "/home", userInfo().homedir, "/nonexistent-sandbox-root"]) assert.throws(() => prepareSandboxedCommand({ ...base, workspaceRoot }), SandboxUnavailableError);
   assert.throws(() => prepareSandboxedCommand({ ...base, cwd: "/" }), /cwd/);
 });
 

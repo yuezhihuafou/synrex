@@ -190,17 +190,17 @@ def network_inventory(manifest, node, probe=False, stable_ingress=False):
     # The legacy Core and stable ingress are two mutually exclusive owners of
     # the SAME loopback port, not simultaneously scheduled listeners.
     if stable_ingress:
-        if node != "swy1":
-            raise ValueError("Only the swy1 public owner may use the stable ingress layout")
+        if node != "coordinator":
+            raise ValueError("Only the coordinator public owner may use the stable ingress layout")
         stable = manifest.get("stableIngress")
         if not isinstance(stable, dict):
             raise ValueError("Missing explicitly configured stable ingress layout")
         manifest = {**manifest, "endpoints": [
             (dict(endpoint, port=stable["corePort"], unit=stable["coreUnit"])
-             if endpoint["id"] == "swy1-core" else endpoint)
+             if endpoint["id"] == "coordinator-core" else endpoint)
             for endpoint in manifest["endpoints"]
         ] + [{
-            "id": "swy1-stable-ingress", "node": "swy1", "bind": "127.0.0.1",
+            "id": "coordinator-stable-ingress", "node": "coordinator", "bind": "127.0.0.1",
             "port": stable["listenPort"], "unit": stable["ingressUnit"],
             "expected": "active", "probe": "/healthz",
         }]}
@@ -262,12 +262,12 @@ def active_durable_units():
 
 
 def release_readiness(manifest, node, stable_ingress=False):
-    if node != "swy1":
-        raise ValueError("The production owner is swy1; do not substitute an execution peer")
+    if node != "coordinator":
+        raise ValueError("The production owner is coordinator; do not substitute an execution peer")
     network = network_inventory(manifest, node, probe=True, stable_ingress=stable_ingress)
-    critical = set(manifest.get("releaseCriticalEndpoints", ["swy1-core"]))
+    critical = set(manifest.get("releaseCriticalEndpoints", ["coordinator-core"]))
     if stable_ingress:
-        critical.add("swy1-stable-ingress")
+        critical.add("coordinator-stable-ingress")
     critical_issues = [x["id"] for x in network["endpoints"]
                        if x["id"] in critical and x["status"] != "ok"]
     critical_units = manifest.get("releaseCriticalUnits", ["devspace.service", "cloudflared-devspace.service"])
@@ -300,11 +300,11 @@ def main():
     plan.add_argument("--base", default="origin/main")
     plan.add_argument("--candidate", action="append", required=True)
     net = sub.add_parser("network")
-    net.add_argument("--node", choices=["swy1", "gateway"], required=True)
+    net.add_argument("--node", choices=["coordinator", "gateway"], required=True)
     net.add_argument("--probe", action="store_true")
     net.add_argument("--stable-ingress", action="store_true")
     ready = sub.add_parser("release-check")
-    ready.add_argument("--node", default="swy1", choices=["swy1"])
+    ready.add_argument("--node", default="coordinator", choices=["coordinator"])
     ready.add_argument("--stable-ingress", action="store_true")
     for part in (net, ready):
         part.add_argument("--manifest", default=str(Path(__file__).resolve().parent.parent /

@@ -1,4 +1,4 @@
-"""One-time swy1 ingress cutover QA with faked systemd, curl and sockets."""
+"""One-time coordinator ingress cutover QA with faked systemd, curl and sockets."""
 import json
 import os
 import subprocess
@@ -28,8 +28,8 @@ class MigrationTests(unittest.TestCase):
         (self.release / "scripts/synrex-p0.py").write_text("""
 import json,sys
 stable="--stable-ingress" in sys.argv
-ids=["swy1-core","swy1-cloudflare-metrics"]
-if stable: ids.append("swy1-stable-ingress")
+ids=["coordinator-core","coordinator-cloudflare-metrics"]
+if stable: ids.append("coordinator-stable-ingress")
 print(json.dumps({"endpoints":[{"id":i,"status":"ok"} for i in ids],
                   "manifestConflicts":[]}))
 """)

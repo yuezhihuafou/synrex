@@ -156,7 +156,7 @@ For paths where choosing the wrong host would be costly, add a required rule:
     "placementRules": [
       {
         "id": "robot-workspace",
-        "pathPrefix": "/home/swy/ros2_ws",
+        "pathPrefix": "/home/operator/ros2_ws",
         "mode": "require",
         "labels": { "role": "robot" }
       }

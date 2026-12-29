@@ -22,7 +22,7 @@ and timeouts are marked invalid. After one infrastructure-invalid provider run,
 the remaining tasks for that provider are skipped instead of repeatedly
 consuming time on the same broken transport.
 
-The 2026-10-04 pilot on the `swy1` RTX 4060 used
+The 2026-10-04 pilot on the `coordinator` RTX 4060 used
 `Qwen3.5-4B-Q4_K_M` through llama.cpp Vulkan with a 16K context. The local
 operator completed all three valid tasks correctly:
 

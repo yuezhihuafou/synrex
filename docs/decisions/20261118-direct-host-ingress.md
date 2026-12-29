@@ -7,27 +7,27 @@ connections pass real authenticated host-to-tool tests.
 
 ## Incident evidence
 
-- During the November 17-18 incident, swy1 Core and local ingress served HTTP,
+- During the November 17-18 incident, coordinator Core and local ingress served HTTP,
   but its Cloudflare public hostname returned 1033. Forced HTTP/2 encountered
   TLS edge EOF and TCP precheck failures; QUIC passed UDP checks.
-- The old swy1 tunnel guard cleared failure counts when a generic HTTPS probe
+- The old coordinator tunnel guard cleared failure counts when a generic HTTPS probe
   failed, allowing repeated zero-HA periods without a bounded restart attempt.
 - Meta/Fake-IP DNS returned 198.18/15 addresses for some public names, so
-  a self-probe from swy1 alone was not authoritative for external reachability.
-- Windows and swy1 local SSH now work in both directions using verified host
+  a self-probe from coordinator alone was not authoritative for external reachability.
+- Windows and coordinator local SSH now work in both directions using verified host
   fingerprints and separate LAN paths.
 
 ## Decision
 
-1. Keep the working swy1 OAuth issuer, pinned Core, database and Cloudflare
+1. Keep the working coordinator OAuth issuer, pinned Core, database and Cloudflare
    Tunnel unchanged. The Cloudflare transport override uses QUIC. The isolated
    observability guard receives bounded, nonblocking recovery improvements.
 2. Add a separate Windows standalone Synrex runtime: own config, state, OAuth
-   secret, and loopback endpoint 127.0.0.1:7678. Do not copy swy1 OAuth keys
+   secret, and loopback endpoint 127.0.0.1:7678. Do not copy coordinator OAuth keys
    or SQLite state. Preserve the old Windows peer on :7676 for rollback.
 3. Give Windows its own durable public HTTPS ingress and issuer hostname,
-   independent of swy1. Acceptable implementations include a separately
-   authorized Cloudflare Tunnel or Tailscale Funnel. Do not reuse swy1's
+   independent of coordinator. Acceptable implementations include a separately
+   authorized Cloudflare Tunnel or Tailscale Funnel. Do not reuse coordinator's
    Cloudflare Tunnel token, hostname or ingress as a purported independent
    path. No direct raw public port or unauthenticated shell access.
 4. Register two separate ChatGPT MCP connections, each using its own URL and
@@ -39,12 +39,12 @@ connections pass real authenticated host-to-tool tests.
 
 ## Verification status at decision time
 
-- swy1: pinned Core and ingress healthy; cloudflared has four connections;
+- coordinator: pinned Core and ingress healthy; cloudflared has four connections;
   Windows independently sees public MCP HTTP 401.
 - Windows: separate localhost standalone and its own scheduled task running;
   local port 7678 returns HTTP 401; original port 7676 remains listening.
-- Windows to swy1: SSH executed hostname, returning swy1.
-- swy1 to Windows: SSH executed hostname, returning swy.
+- Windows to coordinator: SSH executed hostname, returning coordinator.
+- coordinator to Windows: SSH executed hostname, returning swy.
 - Windows public independent HTTPS and ChatGPT's *second* direct MCP
   registration are **not yet complete**. Tailscale CLI is installed but
   BackendState is NoState; there is no Windows Cloudflare Tunnel credential.
@@ -53,12 +53,12 @@ connections pass real authenticated host-to-tool tests.
 
 ## Rollback and operations
 
-- The swy1 live guard was backed up before replacement, separately from the
+- The coordinator live guard was backed up before replacement, separately from the
   pinned production Core. Undo only the guard script if it fails verification.
 - The Windows standalone uses an additive Synrex.WinDirect task and isolated
   local state. Disable this task/instance if needed without touching the old
-  DevSpace.WinLaptop worker or swy1 OAuth identity.
+  DevSpace.WinLaptop worker or coordinator OAuth identity.
 - Do not disable old peer routing until both independent ingress connections
   have passed actual ChatGPT tool execution and host-down recovery checks.
 - Public monitoring on Windows is best effort when Windows is online; the
-  local swy1 guard remains responsible for its own process recovery.
+  local coordinator guard remains responsible for its own process recovery.

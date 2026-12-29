@@ -4,9 +4,9 @@
 
 | Runtime/source | Verified starting identity | Meaning |
 | --- | --- | --- |
-| swy1 Owner Core | `b3a20cb5193df7a7d95957283ff04f71aeb40e7d` | Actual pinned `devspace.service` v0.2.0 production baseline |
-| swy1 independent Console | `65a09df14a4d0a7f50e45ac003be001e4061ab8b` | Later pinned Console release, independently active |
-| swy1 Tunnel guard | Uncommitted observer assets in the mutable development checkout | Already operating as a separate user timer; not part of Core source release |
+| coordinator Owner Core | `b3a20cb5193df7a7d95957283ff04f71aeb40e7d` | Actual pinned `devspace.service` v0.2.0 production baseline |
+| coordinator independent Console | `65a09df14a4d0a7f50e45ac003be001e4061ab8b` | Later pinned Console release, independently active |
+| coordinator Tunnel guard | Uncommitted observer assets in the mutable development checkout | Already operating as a separate user timer; not part of Core source release |
 | Mutable root checkout | `c9e1002972c5bda592d65cd18412998a097e4216` | Historical development branch, **not** production |
 | Public canonical source | `origin/main` | Only verified merge/release authority; no implicit worktree promotion |
 

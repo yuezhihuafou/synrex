@@ -1,13 +1,13 @@
-# Synrex owner operations (PC and swy1)
+# Synrex owner operations (PC and coordinator)
 
 The two deployed MCP identities are deliberately independent:
 
-- swy1 remains the current public OAuth coordinator with a stable ingress
+- coordinator remains the current public OAuth coordinator with a stable ingress
   proxy. Only its existing ingress-aware `deploy/activate-owner-release.sh`
-  and `deploy/request-owner-rollback.sh` may switch swy1's core release.
+  and `deploy/request-owner-rollback.sh` may switch coordinator's core release.
 - PC has both a multi-host execution peer on :7676 and a standalone OAuth
   owner on :8686. `standalone-release.py` operates **only** the standalone
-  `synrex-owner.service`, never the peer or the swy1 coordinator.
+  `synrex-owner.service`, never the peer or the coordinator coordinator.
 
 ## Recurring maintenance
 
@@ -32,12 +32,12 @@ The PC runtime is pinned to an absolute, immutable release directory via
 different service, state, OAuth credentials, and run-root.
 
 After a clean, tested package has been staged under
-`/home/pc/services/synrex-owner/releases/<release-name>` with its complete
+`/home/operator/services/synrex-owner/releases/<release-name>` with its complete
 `release-manifest.json`, run:
 
 ```bash
-python3 /home/pc/services/synrex-owner/ops/standalone-release.py status
-python3 /home/pc/services/synrex-owner/ops/standalone-release.py verify /home/pc/services/synrex-owner/releases/<release-name>
+python3 /home/operator/services/synrex-owner/ops/standalone-release.py status
+python3 /home/operator/services/synrex-owner/ops/standalone-release.py verify /home/operator/services/synrex-owner/releases/<release-name>
 ```
 
 The candidate must have verified QA, an unmodified file manifest, clean build
@@ -50,8 +50,8 @@ the MCP Core process being restarted:
 
 ```bash
 systemd-run --user --collect --unit=synrex-owner-promote-$(date +%s) \
-  /usr/bin/python3 /home/pc/services/synrex-owner/ops/standalone-release.py \
-  activate /home/pc/services/synrex-owner/releases/<release-name>
+  /usr/bin/python3 /home/operator/services/synrex-owner/ops/standalone-release.py \
+  activate /home/operator/services/synrex-owner/releases/<release-name>
 ```
 
 The switcher acquires a lock, rechecks manifest hashes, takes an online owner
@@ -64,7 +64,7 @@ After an upgrade, an explicitly requested rollback uses:
 
 ```bash
 systemd-run --user --collect --unit=synrex-owner-rollback-$(date +%s) \
-  /usr/bin/python3 /home/pc/services/synrex-owner/ops/standalone-release.py rollback
+  /usr/bin/python3 /home/operator/services/synrex-owner/ops/standalone-release.py rollback
 ```
 
 Rollback requires the new active manifest to name a still-installed,
@@ -72,18 +72,18 @@ verified previous release. The initial PC build has no previous release
 installed, so rollback becomes available on the **first real upgrade**.
 Never delete the previous release until recovery is independently verified.
 
-## swy1
+## coordinator
 
 Retain `devspace-owner-backup.timer` and `devspace-owner-health.timer`, the
 stable ingress, immutable pinned Core, and existing specialized release
 scripts. Update only the timer service ExecStart to its pinned backup script
-and the common owner guard; do not switch swy1's public OAuth authority as
-part of PC onboarding. The PC standalone switcher is not safe for swy1's
+and the common owner guard; do not switch coordinator's public OAuth authority as
+part of PC onboarding. The PC standalone switcher is not safe for coordinator's
 live coordinator because it does not pause and drain the stable ingress.
 
 ### Lightweight, manual release from tested `main`
 
-Run these commands on **swy1**, from a clean checkout at the exact published
+Run these commands on **coordinator**, from a clean checkout at the exact published
 `origin/main` revision (not an active dirty development checkout):
 
 ```bash

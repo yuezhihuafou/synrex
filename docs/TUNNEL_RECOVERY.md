@@ -4,7 +4,7 @@ Incident: 2026-11-11. `devspace.service` and `synrex-ingress.service` stayed ali
 
 ## Ownership and failure layers
 
-- `swy1` remains the sole authoritative MCP/OAuth owner. The active pinned production release is selected by `devspace.service`, not mutable source.
+- `coordinator` remains the sole authoritative MCP/OAuth owner. The active pinned production release is selected by `devspace.service`, not mutable source.
 - `synrex-ingress.service` serves local 7676 and forwards to the production coordinator on 7677; root HTTP 404 is not itself an outage.
 - `cloudflared-devspace.service` owns the public tunnel (metrics on 127.0.0.1:20241). Its existing `Restart=always` recovers crashed processes but not all still-running, disconnected processes.
 - synrex-tunnel-guard.timer checks active Cloudflare connections every 60 seconds without touching the MCP owner or ingress. After 3 consecutive zero-HA checks and healthy local ingress, it requests a nonblocking restart, subject to 10-minute cooldown and a maximum of 3 attempts per hour. The general HTTPS WAN probe is diagnostic only: proxy/Fake-IP interference cannot indefinitely veto rate-limited recovery. Missing local ingress or HA metrics still produces diagnostics without a restart.
@@ -19,7 +19,7 @@ Source of guard code is deploy/observability/tunnel-guard.mjs; deployment is sep
 ## Console integration (2026-11-11)
 
 The existing independent `synrex-console.service` now uses the pinned release
-`/home/swy/services/synrex-console/releases/20261111-tunnel-console-65a09df`
+`/home/operator/services/synrex-console/releases/20261111-tunnel-console-65a09df`
 (source commit `65a09df14a4d0a7f50e45ac003be001e4061ab8b`, based on the previously
 active Console commit `00f1662`). The authenticated Console **日志与链路** page
 reads the guard JSONL via its existing read-only snapshot/SSE collector. It
@@ -33,12 +33,12 @@ Production Console unit override:
 The old Console failed to restart during the cutover because its startup
 arguments included the removed worktree
 `~/.devspace/worktrees/DevSpace-886bad07`. The override drops only that
-stale `--write-root`, preserving `/home/swy/DevSpace`, OAuth-related settings,
+stale `--write-root`, preserving `/home/operator/DevSpace`, OAuth-related settings,
 external origins, port 4318, and the gateway peer. This was a *Console startup
 dependency issue*, not a Synrex MCP outage.
 
 Rollback: copy
-`/home/swy/services/synrex-console/backups/20261111-rollback-valid-root.conf`
+`/home/operator/services/synrex-console/backups/20261111-rollback-valid-root.conf`
 over the current `90-tunnel-events.conf`, run
 `systemctl --user daemon-reload && systemctl --user restart synrex-console.service`,
 then verify `/health` and authenticated `/console/api/snapshot`. Do not simply

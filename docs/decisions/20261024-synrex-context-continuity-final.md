@@ -41,9 +41,9 @@ completion, *not* the largest number of agents or services.
    guarantee isolation from backups, databases, or hardware. The existing
    read_only/allowed/full_access semantics remain the contract. No broad
    command blacklist or implicit privileged deployment is introduced.
-8. **Existing two-node routing is preserved**: swy1 is public MCP/OAuth owner;
+8. **Existing two-node routing is preserved**: coordinator is public MCP/OAuth owner;
    gateway is a full optional execution peer. An execution artifact's owner is
-   its actual peer, not automatically the swy1 coordinator.
+   its actual peer, not automatically the coordinator coordinator.
 
 ## Components and dependency direction
 
@@ -153,7 +153,7 @@ is disabled. MemHub is never a prerequisite for the coding loop.
   one observed Provider JSON item stored, private evidence persisted and
   re-opened after manager/store shutdown. This is one real successful test,
   **not** a performance comparison or a full tool-event trace.
-- Live swy1 MemHub over **temporary** SSH loopback forwarding: MCP handshake
+- Live coordinator MemHub over **temporary** SSH loopback forwarding: MCP handshake
   and project list succeeded. Deployed MemHub 1.0.0 lacks upstream GitHub
   `memmy_context` optional `detail` and `max_content_bytes` parameters.
   Input schema negotiation resolved the incompatibility; exact scoped

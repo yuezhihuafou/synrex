@@ -2,7 +2,7 @@
 
 Get Synrex running on a disposable repository in a few minutes. All data, credentials, and execution stay on machines you control.
 
-Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is a source/test-verified candidate, not proof that an installed release or remote fleet includes these paths. Package version remains `0.5.0`.
+Synrex targets V3.0 as a **Headless-First Personal Agent Execution Bus + Human-in-the-Loop Cockpit**. Wave 1 is a source/test-verified candidate, not proof that an installed release or remote fleet includes these paths. This checkout is version `0.5.1`.
 
 External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) are the primary brains and entrypoints. Ordinary small changes on one machine use the host's native fast path with no additional Synrex workflow friction. Synrex supplies cross-model blind review, isolated execution, verifiable evidence, persistent multi-machine scheduling, Codex ephemeral/auto-archive thread hygiene, and safe delivery.
 
@@ -17,35 +17,52 @@ The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Co
 
 ## 1. Install
 
-### Option A: From Source
+### Try the disposable Docker demo
+
+From a fresh directory with Docker Compose v2 or later:
+
 ```bash
 git clone https://github.com/yuezhihuafou/synrex.git
 cd synrex
-corepack enable
-corepack prepare pnpm@11.25.0 --activate
-pnpm install --frozen-lockfile
-pnpm build
-npm link
+docker compose -f docker-compose.demo.yml up --build -d --wait
+docker compose -f docker-compose.demo.yml exec -T synrex-demo node scripts/demo.mjs password
 ```
 
-### Option B: Immutable Release Archive
-```bash
-node deploy/portable-install.mjs --plan --version 0.4.6
-node deploy/portable-install.mjs --stage --version 0.4.6
-node deploy/portable-install.mjs --activate --version 0.4.6
-```
+Open [the local console](http://127.0.0.1:7676/console) and use the generated password. Keep it private. The container has a disposable Git fixture, no host project mounts and no inherited model keys. Set `SYNREX_DEMO_PORT` before starting if port 7676 is busy. Use that port when opening the console. Remove the demo with `docker compose -f docker-compose.demo.yml down`.
 
-## 2. Initialize Against a Disposable Repo
+### Build from source
 
-Create or pick a disposable test directory first (such as `examples/public-demo`):
+Use Node.js 22.19+ on the 22.x line or Node.js 24, Git, npm and a Bash-compatible shell. The build uses pnpm 11.25.0. If native prebuilds are unavailable, install Python 3 and your platform's C++ build tools.
 
 ```bash
-synrex init
-synrex doctor
-synrex serve
+git clone https://github.com/yuezhihuafou/synrex.git
+cd synrex
+npx --yes pnpm@11.25.0 install --frozen-lockfile
+npx --yes pnpm@11.25.0 build
+node dist/cli.js --version
+node dist/cli.js init
+node dist/cli.js serve
 ```
 
-`synrex init` configures your permitted project roots (`allowedRoots`) and single-owner authentication. `synrex doctor` checks your environment, tool availability, and local endpoint health.
+For a local trial, choose ChatGPT, set the allowed root to a disposable project, and use `http://127.0.0.1:7676` as the base URL. Keep the generated password private. Check `node dist/cli.js doctor --connect` in a second terminal. Cloud clients require a separate HTTPS setup. To put the `synrex` and legacy `devspace` commands on your PATH, run `npm link` from the built checkout.
+
+### Install an immutable release
+
+From a checkout of the published tag, the installer reads the version from that checkout's package.json. It needs Node.js, npm/npx, Git, curl and tar. No source build is required.
+
+```bash
+git clone --depth 1 --branch v0.5.1 https://github.com/yuezhihuafou/synrex.git synrex-release
+cd synrex-release
+node deploy/portable-install.mjs --plan
+node deploy/portable-install.mjs --stage
+node deploy/portable-install.mjs --activate
+```
+
+Use the launcher in the printed prefix's `bin` directory for `init`, `serve` and `doctor --connect`. Activation selects the portable version without restarting a running service.
+
+## 2. Select your first workspace
+
+For a disposable Git project, use the included `examples/public-demo` fixture. It contains an intentional failing boundary test. Keep production repositories out of this trial.
 
 ## 3. Connect Your AI Client
 

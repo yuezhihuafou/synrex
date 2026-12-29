@@ -32,6 +32,6 @@ Welcome to the Synrex documentation. Guides are grouped by audience so new users
 ## Contributors & Release History
 - **[Development Guide](development.md)** — Local dev state, focused verification, and test suites.
 - **[Consolidation Audit (v0.5.0 prep)](CONSOLIDATION_AUDIT_v0.5.0.md)** — Branch integration summary and experimental feature status.
-- **[Releases](releases/)** — Versioned release notes (`v0.4.1`–`v0.4.6`).
+- **[Releases](releases/)** — Versioned release notes (`v0.4.1`–`v0.5.1`).
 - **[Architecture Decision Records](decisions/)** — Key cross-cutting design ADRs.
 - **[Archive](archive/)** — Historical cutover logs, release-evidence snapshots, and dated internal audits kept for provenance.

@@ -1,6 +1,6 @@
 # Visual media inspection through Synrex
 
-**Status:** P1 development candidate on isolated swy1 worktree (2026-10-26).
+**Status:** P1 development candidate on isolated coordinator worktree (2026-10-26).
 These instructions describe the candidate source, not the pinned production
 service. No public MCP/OAuth release was changed during the P1 implementation.
 
@@ -97,6 +97,6 @@ reads; it does not add an upload server, second media database, or a hidden
 vision model. The ChatGPT host must support MCP image content rendering. An
 older coordinator might expose only the old read schema (`frames` then defaults
 to four) or still discard images from coordinator-side batch aggregation.
-On older swy1 coordinators, use one media path at a time and the compatible
+On older coordinator coordinators, use one media path at a time and the compatible
 video fragment forms above for intervals and comparisons until schema support
 is verified in the actual connected host.

@@ -6,9 +6,9 @@ performance claim about mutable development checkouts or an older GPT trial.
 ## Baseline and sample
 
 - Snapshot cutoff: **2026-10-26 03:00:04 UTC** (11:00:04 UTC+8).
-- swy1 production: `20261024-swy1-agy-nested-e15bd92`, source `e15bd92`.
+- coordinator production: `20261024-coordinator-agy-nested-e15bd92`, source `e15bd92`.
 - gateway production: `20261024-gateway-agy-autonomy-4daea81`, source `4daea81`.
-- Source: swy1 retained MCP diagnostic events joined by `runId` to durable
+- Source: coordinator retained MCP diagnostic events joined by `runId` to durable
   task metadata and `output.log` on the owning node.
 - 253 completed `exec_command` tool events; 45 initially returned a running
   task handle. Of these 45, the task finished before the tool receipt in 2,
@@ -33,8 +33,8 @@ label truncation and retain `devspace-log tail <runId>` for full evidence.
 The output is model-visible via `structuredContent.result` and `content`.
 Do not change task lifecycle, replay behavior, or require another model call.
 
-Implemented in an isolated worktree based on swy1's `e15bd92`; **not deployed**
-to swy1 or gateway. The focused integration test covers successful completion,
+Implemented in an isolated worktree based on coordinator's `e15bd92`; **not deployed**
+to coordinator or gateway. The focused integration test covers successful completion,
 nonzero exit status, and a long output that needs truncation; typecheck passed.
 This validates behavior, **not** a measured reduction in GPT task wall time.
 

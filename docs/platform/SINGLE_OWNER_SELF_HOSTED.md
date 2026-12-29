@@ -7,7 +7,7 @@ or dependency on the developer's infrastructure.
 
 ## Roles and execution locality
 
-- **Primary host (swy1 in the current installation):** one public HTTPS MCP
+- **Primary host (coordinator in the current installation):** one public HTTPS MCP
   issuer, OAuth and directory state; also the default coding, ROS2, worktree,
   and durable-task execution host. The coordinator is a thin directory, not
   a mandatory separate compute service.

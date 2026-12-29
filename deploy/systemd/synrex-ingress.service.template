@@ -6,7 +6,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/home/swy/.nvm/versions/node/v22.22.2/bin/node @RELEASE_DIRECTORY@/scripts/ingress-gate.mjs --listen 7676 --upstream 7677 --control %t/synrex-ingress.sock
+ExecStart=/usr/bin/env node @RELEASE_DIRECTORY@/scripts/ingress-gate.mjs --listen 7676 --upstream 7677 --control %t/synrex-ingress.sock
 Restart=on-failure
 RestartSec=2
 UMask=0077

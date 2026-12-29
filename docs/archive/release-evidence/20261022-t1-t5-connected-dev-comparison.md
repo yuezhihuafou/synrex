@@ -7,8 +7,8 @@ both MCP servers**, not a fake baseline or Codex CLI stand-in.
 
 Both code worktrees began at Git SHA
 `cbcf1df20170a46910910f2ce5afbb0312651008` and received the same
-T1–T3 feature changes. Old Dev worktree `ws_7a0b7e0481` and Synrex
-worktree `ws_0d92d61ad1` were isolated. Old Dev initially lacked the
+T1–T3 feature changes. Old Dev worktree `ws_example` and Synrex
+worktree `ws_example` were isolated. Old Dev initially lacked the
 `pnpm` executable in PATH and its fresh worktree lacked dependencies;
 an offline frozen pnpm install restored a runnable test environment. This
 setup incident is not model failure; it does contribute an environment
@@ -40,7 +40,7 @@ and passed the same stated targeted checks.
   can be calculated. The run identifiers and durable shell durations are
   evidence of execution, not substitutes for reasoning/total task time.
 - The old Dev worktree required environment setup. Both T5 jobs recovered,
-  but Synrex tested a gateway peer while old Dev tested its isolated swy1
+  but Synrex tested a gateway peer while old Dev tested its isolated coordinator
   local service. These are real recovery demonstrations, **not an exactly
   matched topology experiment**.
 - The same GPT conversation had already seen Synrex code changes, so T1–T3

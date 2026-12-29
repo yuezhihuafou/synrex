@@ -82,14 +82,14 @@ def prepare(args):
                 ):
                     merge_table(dst, peer, table, keys, report["merges"], label)
         # Only stored relative viewpoint changes, no change to stable node ID.
-        local_id = list(dst.execute("SELECT id FROM execution_nodes WHERE alias='swy1'"))
+        local_id = list(dst.execute("SELECT id FROM execution_nodes WHERE alias='coordinator'"))
         gateway_id = list(dst.execute("SELECT id FROM execution_nodes WHERE alias='gateway'"))
         if len(local_id) != 1 or len(gateway_id) != 1:
-            raise RuntimeError("Expected exactly one existing swy1 and gateway node")
+            raise RuntimeError("Expected exactly one existing coordinator and gateway node")
         dst.execute("UPDATE execution_nodes SET kind='remote' WHERE id=?", (gateway_id[0][0],))
         dst.execute("UPDATE execution_nodes SET kind='local' WHERE id=?", (local_id[0][0],))
         owners = list(dst.execute("SELECT alias,kind FROM execution_nodes WHERE kind='local'"))
-        if owners != [("swy1", "local")]:
+        if owners != [("coordinator", "local")]:
             raise RuntimeError(f"Incorrect local node viewpoint: {owners}")
         protected = (
             "oauth_clients", "oauth_access_tokens", "oauth_refresh_tokens",
@@ -168,7 +168,7 @@ def prepare_owner_isolated(args):
             for row in owner.execute(f'SELECT * FROM "{table}"'):
                 candidate.execute(f'INSERT INTO "{table}" VALUES ({fields})', row)
 
-        local_ids = list(candidate.execute("SELECT id FROM execution_nodes WHERE alias='swy1'"))
+        local_ids = list(candidate.execute("SELECT id FROM execution_nodes WHERE alias='coordinator'"))
         gateway_ids = list(candidate.execute("SELECT id FROM execution_nodes WHERE alias='gateway'"))
         if len(local_ids) != 1 or len(gateway_ids) != 1:
             raise RuntimeError("Required stable node identities are absent or ambiguous")
@@ -185,14 +185,14 @@ def prepare_owner_isolated(args):
         local_routes = list(candidate.execute(
             "SELECT local_workspace_id FROM workspace_routes WHERE node_id=?", (local_ids[0][0],)))
         if any(row[0] not in ids for row in local_routes):
-            raise RuntimeError("A local swy1 route does not resolve in swy1 execution store")
+            raise RuntimeError("A local coordinator route does not resolve in coordinator execution store")
         foreign_keys = candidate.execute("PRAGMA foreign_key_check").fetchall()
         if foreign_keys:
             raise RuntimeError(f"Foreign-key violations: {len(foreign_keys)}")
         if candidate.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("Candidate integrity check failed")
         result = {
-            "ownership_model": "global indices from gateway, local execution from swy1",
+            "ownership_model": "global indices from gateway, local execution from coordinator",
             "global_protected_tables_identical": True,
             "local_routes_verified": len(local_routes),
             "local_workspace_sessions": len(ids),
@@ -237,7 +237,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--owner-isolated", action="store_true",
-                        help="Keep global authority, replace local runtime sessions with swy1's")
+                        help="Keep global authority, replace local runtime sessions with coordinator's")
     args = parser.parse_args()
     result = prepare_owner_isolated(args) if args.owner_isolated else prepare(args)
     if args.report.exists():

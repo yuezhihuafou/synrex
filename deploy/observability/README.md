@@ -16,19 +16,19 @@ the core release for common provenance but run as a separate process.
 The Console remains the independent browser-based React/Vite `/console` page.
 The production MCP ingress must never depend on this collector or its storage.
 
-1. On swy1 the **verified** production diagnostics root is
-   `/home/swy/.local/share/devspace-cutover-20261018` (not the config root).
+1. On coordinator the **verified** production diagnostics root is
+   `/home/operator/.local/share/devspace-cutover-20261018` (not the config root).
    On gateway, discover the actual runtime state directory before deployment.
    `diagnostics/recent.jsonl` rotates to `.1` and is not historical storage.
 2. Install a pinned `otelcol-contrib` build per peer, with a dedicated user
    service. Validate the configuration against that binary before starting.
    Copy the config to `~/.config/synrex-observability/collector.yaml` and
-   service to `~/.config/systemd/user/synrex-otelcol.service`. For swy1 set:
+   service to `~/.config/systemd/user/synrex-otelcol.service`. For coordinator set:
 
    ```text
-   SYNREX_STATE_DIR=/home/swy/.local/share/devspace-cutover-20261018
-   SYNREX_NODE_ID=swy1
-   SYNREX_OTEL_ROOT=/home/swy/.local/share/devspace-cutover-20261018/observability
+   SYNREX_STATE_DIR=/home/operator/.local/share/devspace-cutover-20261018
+   SYNREX_NODE_ID=coordinator
+   SYNREX_OTEL_ROOT=/home/operator/.local/share/devspace-cutover-20261018/observability
    ```
 
    Place these in `~/.config/synrex-observability/collector.env` (mode 0600).
@@ -40,8 +40,8 @@ The production MCP ingress must never depend on this collector or its storage.
 5. Preserve the original request/call/task/run IDs as attributes. Existing
    `traceId` may be a UUID, **not** an OTel-compatible 32-hex trace ID. Never
    interpret the old field as a standard distributed trace without mapping.
-6. Deploy separately on swy1 and gateway; gateway being offline must not
-   block swy1. Capture network and tunnel health from locally accessible
+6. Deploy separately on coordinator and gateway; gateway being offline must not
+   block coordinator. Capture network and tunnel health from locally accessible
    metrics/journal events without logging secrets or HTTP bodies.
 
 This example retains bounded OTLP history on each peer, but **does not yet
@@ -54,7 +54,7 @@ end-to-end coverage merely because a Collector starts.
 
 Install `peer-snapshot.mjs` under `~/.local/share/synrex-observability/`
 and the two `synrex-peer-snapshot.*.example` units under
-`~/.config/systemd/user/` on **swy1 only**, stripping the `.example` suffix.
+`~/.config/systemd/user/` on **coordinator only**, stripping the `.example` suffix.
 Enable `synrex-peer-snapshot.timer`; it reads a capped 600-line window of
 allowlisted diagnostics and network samples over the preexisting SSH alias
 `gateway` once a minute. Local snapshots are metadata-only and written

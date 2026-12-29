@@ -8,7 +8,7 @@ External native AI hosts (**Antigravity / Codex / Claude / ChatGPT / Gemini**) a
 
 The Web Console (`/console`) is the **Human-in-the-Loop approval and delivery Cockpit, cross-host engineering ledger, public-facing showcase, and mobile emergency entrypoint**. Existing discussion and BYO-API surfaces remain available; expanding a chat application is not the product direction. MCP returns trusted `consoleUrl` deep links such as `/console?run=wfr_...` or `/console?council=cnc_...`. Opening a link only selects and reads state; it never dispatches, approves, merges or cleans up.
 
-**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. The package version remains `0.5.0`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
+**Status:** V3.0 is the target product direction. Wave 1 is a source/test-verified candidate, not a verified fleet deployment. This checkout is version `0.5.1`; see the [delivery truth table](docs/SYNREX_PRODUCT_ROADMAP.md).
 
 **[Website](https://yuezhihuafou.github.io/synrex/)** · **[V2.4 Architecture](docs/ARCHITECTURE_V2.4.md)** · **[Quickstart](docs/TRY_SYNREX.md)** · **[Connect Any Client](docs/CLIENTS.md)** · **[Documentation Map](docs/README.md)** · **[Multi-Node Architecture](docs/multi-node-architecture.md)** · **[External MCP Mounts](docs/MCP_MOUNTS.md)** · **[Security Model](docs/SECURITY_MODEL.md)**
 
@@ -116,48 +116,48 @@ The Cockpit retains operational visibility, diffs and delivery evidence across h
 
 ## Quickstart
 
-### Requirements
-- **Linux** (primary production & release-gated platform; macOS and Windows supported for portable execution peers)
-- **Node.js** `>=22.19 <27`
-- **pnpm** `11.25.0` (when building from source)
-- **Git** and a Bash-compatible shell (`ffmpeg` optional for media/image inspection)
+### Try the disposable Docker demo
 
-### Try in 60 Seconds with Docker (Zero Risk Sandbox)
-
-```bash
-docker compose -f docker-compose.demo.yml up --build
-# Open http://127.0.0.1:7676/console (default demo password: synrex-demo-local)
-```
-
-### Install from Source (Development)
+From a fresh directory with Docker Compose v2 or later:
 
 ```bash
 git clone https://github.com/yuezhihuafou/synrex.git
 cd synrex
-corepack enable
-corepack prepare pnpm@11.25.0 --activate
-pnpm install --frozen-lockfile
-pnpm build
-npm link
+docker compose -f docker-compose.demo.yml up --build -d --wait
+docker compose -f docker-compose.demo.yml exec -T synrex-demo node scripts/demo.mjs password
 ```
 
-### Initialize and Run
+Open [the local console](http://127.0.0.1:7676/console) and use the generated password. Keep it private. The container has a disposable Git fixture, no host project mounts and no inherited model keys. Set `SYNREX_DEMO_PORT` before starting if port 7676 is busy. Use that port when opening the console. Remove the demo with `docker compose -f docker-compose.demo.yml down`.
+
+### Build from source
+
+Use Node.js 22.19+ on the 22.x line or Node.js 24, Git, npm and a Bash-compatible shell. The build uses pnpm 11.25.0. If native prebuilds are unavailable, install Python 3 and your platform's C++ build tools.
 
 ```bash
-synrex init       # Select allowed project roots and single-owner auth
-synrex doctor     # Verify environment, roots, and discovery health
-synrex serve      # Start the MCP + OAuth server and Web Console
+git clone https://github.com/yuezhihuafou/synrex.git
+cd synrex
+npx --yes pnpm@11.25.0 install --frozen-lockfile
+npx --yes pnpm@11.25.0 build
+node dist/cli.js --version
+node dist/cli.js init
+node dist/cli.js serve
 ```
 
-> `devspace` remains a compatible legacy CLI alias pointing to the exact same configuration and runtime.
+For a local trial, choose ChatGPT, set the allowed root to a disposable project, and use `http://127.0.0.1:7676` as the base URL. Keep the generated password private. Check `node dist/cli.js doctor --connect` in a second terminal. Cloud clients require a separate HTTPS setup. To put the `synrex` and legacy `devspace` commands on your PATH, run `npm link` from the built checkout.
 
-### Install an Immutable Release (Recommended for Persistent Hosts)
+### Install an immutable release
+
+From a checkout of the published tag, the installer reads the version from that checkout's package.json. It needs Node.js, npm/npx, Git, curl and tar. No source build is required.
 
 ```bash
-node deploy/portable-install.mjs --plan --version 0.4.6
-node deploy/portable-install.mjs --stage --version 0.4.6
-node deploy/portable-install.mjs --activate --version 0.4.6
+git clone --depth 1 --branch v0.5.1 https://github.com/yuezhihuafou/synrex.git synrex-release
+cd synrex-release
+node deploy/portable-install.mjs --plan
+node deploy/portable-install.mjs --stage
+node deploy/portable-install.mjs --activate
 ```
+
+Use the launcher in the printed prefix's `bin` directory for `init`, `serve` and `doctor --connect`. Activation selects the portable version without restarting a running service.
 
 See [Quickstart Guide](docs/TRY_SYNREX.md), [Setup Guide](docs/setup.md), and [Portable Deployment](docs/PORTABLE_DEPLOYMENT.md) for local testing, remote HTTPS exposure (Cloudflare Tunnel / Tailscale Funnel), persistent `systemd --user` services, and multi-node enrollment.
 

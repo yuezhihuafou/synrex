@@ -9,11 +9,11 @@ binary was an earlier **Synrex-derived** release, not pristine open source.
 - Original open-source project: `Waishnav/devspace`, package
   `@waishnav/devspace`, upstream annotated tag `v1.0.8`, source Git SHA
   `fe712e2b6c07231d2a76503bf2a674b165850616` (2026-08-26).
-- Its independent source worktree: `ws_1425f66d76`,
-  `/home/swy/.devspace/worktrees/DevSpace-19817826`.
+- Its independent source worktree: `ws_example`,
+  `/home/operator/.devspace/worktrees/DevSpace-19817826`.
 - Current **production** Synrex source SHA
   `3367d6a3b4e577a1846172af58c7e7f086e521d7`, immutable release
-  `20261022-synrex-v1-recovery-3367d6a` on swy1. Subsequent Git commits
+  `20261022-synrex-v1-recovery-3367d6a` on coordinator. Subsequent Git commits
   are development/test documentation, not silently promoted production.
 - Controlled comparison requires equal project inputs, model and effort,
   cold/warm dependency setup, host, transport, repetitions and verifier.
@@ -31,7 +31,7 @@ quantitative quality or productivity measure.
 | --- | --- | --- |
 | MCP coding primitives | Workspace open/read/edit/command/review tools present | Retained plus modified interfaces, connected through ChatGPT |
 | Model-led coding | External MCP conversational host | External GPT-first conversational host; no autonomous host wake |
-| Multi-host remote routing | No `src/multinode/router.ts` | `src/multinode/router.ts`, link hub and worker peers; swy1 + gateway live with 17/17 contract compatibility in earlier production checks |
+| Multi-host remote routing | No `src/multinode/router.ts` | `src/multinode/router.ts`, link hub and worker peers; coordinator + gateway live with 17/17 contract compatibility in earlier production checks |
 | Durable named cross-chat workflows | No `src/workflow-store.ts` | Persistent workflow APIs; actual new-chat checkpoint recovery verified |
 | Evidence-based learning | No `src/learning-store.ts` | LearningStore and candidate governance; 5/5 deterministic capability fixtures previously passed |
 | Architecture governance | No `src/architecture.ts` | Architecture contracts and validation; 6/6 controlled engine fixtures previously passed, 0 false-positive blocks in those six fixtures |
@@ -84,15 +84,15 @@ the upstream implementation is defective or that every new module adds value.
   `devspace-original-upstream-v108-test.service` on **loopback port 8771**.
   It uses a freshly generated owner secret, separate SQLite state, config
   directory and worktree directory under
-  `/home/swy/services/devspace/bench-upstream-v108`; its owner secret was
+  `/home/operator/services/devspace/bench-upstream-v108`; its owner secret was
   not printed. Original HTTP `/healthz` returned **200** and anonymous
   `/mcp` returned **401**, as designed.
 - Pinned Synrex production owner remains on port **7676** with health 200.
 - For an actual independent ChatGPT original-upstream arm, started a separate
   HTTP2 Cloudflare test tunnel (`devspace-upstream-v108-tunnel.service`) and
   configured v1.0.8's distinct OAuth issuer
-  `https://nearest-hung-diet-vice.trycloudflare.com`. Public MCP endpoint:
-  `https://nearest-hung-diet-vice.trycloudflare.com/mcp`.
+  `https://tunnel.example.org`. Public MCP endpoint:
+  `https://tunnel.example.org/mcp`.
   Public health **200**, OAuth discovery **200**, unauthenticated MCP **401**
   verified in `run_20261022071839_5c120bff`. This URL is temporary and
   its custom ChatGPT plugin has **not** been installed/authorized at the
@@ -131,7 +131,7 @@ the upstream implementation is defective or that every new module adds value.
 ## Non-interference
 
 Upstream source work is confined to the detached worktree. The current
-swy1 production service, OAuth authority and gateway deployment must remain
+coordinator production service, OAuth authority and gateway deployment must remain
 unchanged throughout this comparison. The older temporary comparison MCP
 server from 2026-10-20 is distinct from this v1.0.8 source worktree. The
 upstream test instance is a separate service, **not yet added as a

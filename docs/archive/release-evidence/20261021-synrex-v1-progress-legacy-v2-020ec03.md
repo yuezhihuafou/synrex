@@ -6,8 +6,8 @@ This incremental release follows and retains the earlier verified
 
 ## Exact production and rollback identity
 
-- **Current owner:** swy1 `devspace.service` pinned to
-  `/home/swy/services/devspace/releases/20261021-synrex-v1-progress-legacy-v2-020ec03`;
+- **Current owner:** coordinator `devspace.service` pinned to
+  `/home/operator/services/devspace/releases/20261021-synrex-v1-progress-legacy-v2-020ec03`;
   source revision `020ec03edeac3f68c2c6670912227de436978197`.
   Production switch unit `synrex-v1-progress-legacy-v2-020ec03-activate.service`
   completed `Result=success`, `ExecMainStatus=0`; live PID `2702538`.
@@ -22,7 +22,7 @@ This incremental release follows and retains the earlier verified
   drop-in and the immutable candidate. A healthy live rollback *drill* was
   not performed.
 - Fresh private owner-state backup:
-  `/home/swy/services/devspace/backups/v1-progress-legacy-v2-020ec03-owner-precutover/owner-20261021T140827686141Z`.
+  `/home/operator/services/devspace/backups/v1-progress-legacy-v2-020ec03-owner-precutover/owner-20261021T140827686141Z`.
   Both backed-up `devspace.sqlite` and `coding-workflows.sqlite`
   passed SQLite `pragma quick_check`.
 - gateway remains on the compatible `reliability-v3` release with
@@ -67,7 +67,7 @@ The fix also covers `input_required` legacy dispatches.
 - Post-switch local health 200, unauthorized MCP 401, Console 200,
   unauthorized Console API 401; public OAuth discovery 200.
   Actual ChatGPT `project` and `workflow_status` tool calls succeeded
-  after restart; both swy1 and gateway stayed online with 17/17 contracts.
+  after restart; both coordinator and gateway stayed online with 17/17 contracts.
 - **Observed production memory correction:** before the new filter
   `learn_stats` showed 2,000 episodes, **1,961 marked successful**;
   afterward 2,000 episodes, **1,718 eligible successes**.

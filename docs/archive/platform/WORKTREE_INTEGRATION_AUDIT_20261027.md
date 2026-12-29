@@ -1,13 +1,13 @@
 # Synrex 全工作树变更审计（2026-10-27）
 
 **后续状态：** 本文件是最初审计快照。四个无源码修改的构建工作树
-已在此前清理，gateway 的 Git 主线引用通过已有 swy1 LAN SSH 安全
+已在此前清理，gateway 的 Git 主线引用通过已有 coordinator LAN SSH 安全
 快进。最新的逐项回收和保留功能矩阵请以
 `WORKTREE_REGRESSION_RECONCILIATION_20261027.md` 为准。
 
-> 快照来源：swy1 与 gateway 的本地 Git worktree、未提交状态和相对 GitHub main 的提交关系。所有原始工作树保留；它们不是自动发布或版本覆盖的授权。
+> 快照来源：coordinator 与 gateway 的本地 Git worktree、未提交状态和相对 GitHub main 的提交关系。所有原始工作树保留；它们不是自动发布或版本覆盖的授权。
 
-**范围：** 审计时 swy1 为 48 个 Worktree（包含本次新增的独立集成树），gateway 为 10 个。最初的 47 + 10 统计发生在集成树新建之前。基于路径的独立提交数量不是可安全合并的功能数量。
+**范围：** 审计时 coordinator 为 48 个 Worktree（包含本次新增的独立集成树），gateway 为 10 个。最初的 47 + 10 统计发生在集成树新建之前。基于路径的独立提交数量不是可安全合并的功能数量。
 
 ## 审核策略
 
@@ -31,7 +31,7 @@
 | `fae1534`, `bffd415` | 品牌/旧 systemd 名称迁移，避免无测试破坏已有 OAuth/端口兼容性 |
 | Research Harness、临时 QA、节点密钥配置、早期原始数据 | 不纳入 Synrex Core，保留原位置 |
 
-## 全部 Worktree 状态（swy1）
+## 全部 Worktree 状态（coordinator）
 
 | Worktree | SHA | 超前/落后 main 的提交 | tracked/untracked 未提交 | 审计分类 |
 |---|---|---|---|---|

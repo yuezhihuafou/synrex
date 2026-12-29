@@ -8,15 +8,15 @@ without claiming superiority over the original Dev approach.
 
 | Item | Verified |
 | --- | --- |
-| Owner | swy1, `devspace.service`; single public MCP/OAuth authority |
-| Active immutable release | `/home/swy/services/devspace/releases/20261021-synrex-v1-progress-3974a10` |
+| Owner | coordinator, `devspace.service`; single public MCP/OAuth authority |
+| Active immutable release | `/home/operator/services/devspace/releases/20261021-synrex-v1-progress-3974a10` |
 | Release source | `3974a10d19e1b50f65d3f29e65093aa5024cc23e` |
 | Clean source fingerprint | `8c21ae62253c2a4fc868` |
 | Dist files / dist-tree SHA-256 | `429` / `7e801fe14d5522a2a1b303c856cf193345957599ccbdab6064c43dfb913597f1` |
 | 17-tool MCP schema fingerprint | `b90cf80b9f85bd3568c5` |
 | Previous pinned release | `20261021-synrex-reliability-v3`, preserved |
-| Source QA worktree | `/home/swy/services/devspace/build-v1-acceptance-20261021-3974a10` (detached, clean) |
-| State backup | `/home/swy/services/devspace/backups/v1-progress-3974a10-owner-precutover/owner-20261021T134815048013Z` |
+| Source QA worktree | `/home/operator/services/devspace/build-v1-acceptance-20261021-3974a10` (detached, clean) |
+| State backup | `/home/operator/services/devspace/backups/v1-progress-3974a10-owner-precutover/owner-20261021T134815048013Z` |
 
 The preceding `reliability-v3` source was `d9b576b`, not an obsolete QA
 snapshot. The package has a pinned release manifest, source-tree archive and
@@ -57,7 +57,7 @@ preserved.
   new `handoff` fields showing live Git at `3974a10` and
   `checkpointGitMatchesCurrent=false` against the old saved `d9b576b`
   snapshot, as expected.
-- gateway and swy1 both remain registered online, 17/17 tool contracts
+- gateway and coordinator both remain registered online, 17/17 tool contracts
   compatible; gateway stayed on `reliability-v3` because no worker
   protocol change required a coordinated cutover.
 - Earlier gateway live fault injection: a 28-second remote durable command

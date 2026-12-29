@@ -39,8 +39,8 @@ function copy(kind, remote) {
   return lines.length;
 }
 try {
-  const diagnostics = copy("diagnostics", "/home/swy/.local/share/devspace/diagnostics/recent.jsonl");
-  const network = copy("network", "/home/swy/.local/share/devspace/observability/network.jsonl");
+  const diagnostics = copy("diagnostics", "$HOME/.local/share/devspace/diagnostics/recent.jsonl");
+  const network = copy("network", "$HOME/.local/share/devspace/observability/network.jsonl");
   writeFileSync(path.join(dest, "gateway.status.json.tmp"),
     JSON.stringify({ updatedAt: new Date().toISOString(), nodeId: "gateway", diagnostics, network }) + "\n",
     { mode: 0o600 });

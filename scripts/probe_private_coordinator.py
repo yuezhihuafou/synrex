@@ -72,8 +72,8 @@ def main():
             raise RuntimeError("Private tool inventory missing " + repr(sorted(expected - tools)))
         routed_reads = {}
         routed_commands = {}
-        for label, workspace in (("gateway", "ws_bb3eee589b"),
-                                 ("swy1", "ws_0ec6c54866dfa95ee99b")):
+        for label, workspace in (("gateway", os.environ["SYNREX_GATEWAY_WORKSPACE"]),
+                                 ("coordinator", os.environ["SYNREX_OWNER_WORKSPACE"])):
             result = rpc(port, token, "tools/call", {
                 "name": "read",
                 "arguments": {"workspaceId": workspace, "path": "AGENTS.md",

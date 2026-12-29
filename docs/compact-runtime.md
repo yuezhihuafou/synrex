@@ -123,7 +123,7 @@ an earlier setup reloaded every source change with the following command:
 pnpm deploy:live
 ```
 
-**Do not execute that command.** It is now disabled. The authoritative swy1
+**Do not execute that command.** It is now disabled. The authoritative coordinator
 service executes a separately pinned immutable release; restarting it from a
 mutable checkout would break source provenance and rollback guarantees.
 Run `pnpm release:source-check` only when preparing a reproducible, Git-clean

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guarded immutable Synrex standalone-owner release switch / rollback.
 
-For the PC standalone service only. The swy1 coordinator has its own
+For the PC standalone service only. The coordinator coordinator has its own
 ingress-aware activation scripts and must not use this switcher.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # Synrex Product Charter — V3.0 Direction
 
 Status: active product direction (updated 2026-12-09). This is the authoritative
-product-intent and scope document for the V3.0 direction, building on V2.4 architecture. Wave 1 is a source/test-verified candidate, not a verified remote fleet deployment; package version remains `0.5.0`. Actual source, pinned release
+product-intent and scope document for the V3.0 direction, building on V2.4 architecture. Wave 1 is a source/test-verified candidate, not a verified remote fleet deployment; package version is `0.5.1`. Actual source, pinned release
 manifests, and tests establish shipped behavior. See [`docs/ARCHITECTURE_V2.4.md`](ARCHITECTURE_V2.4.md)
 for the concrete V2.4 subsystem and API specification.
 

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
 
 export type CommandSandboxProfile = "none" | "bwrap-readonly" | "bwrap-workspace-write";
@@ -56,7 +56,7 @@ export function prepareSandboxedCommand(options: CommandSandboxOptions) {
     const root = realpathSync(options.workspaceRoot);
     const cwd = realpathSync(options.cwd ?? root);
     const contains = (parent: string, child: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
-    const homes = [...new Set(["/home/pc", homedir(), env.HOME].filter((v): v is string => Boolean(v)))].filter(existsSync).map(p => realpathSync(p));
+    const homes = [...new Set([userInfo().homedir, homedir(), env.HOME].filter((v): v is string => Boolean(v)))].filter(existsSync).map(p => realpathSync(p));
     if (!statSync(root).isDirectory() || homes.some(home => contains(root, home)) || root === "/") throw new Error("Unsafe sandbox workspace root");
     if (!contains(root, cwd)) throw new Error("Sandbox cwd must be inside workspace");
     if (["/proc", "/dev", "/run"].some(p => contains(p, root))) throw new Error("Unsafe sandbox workspace mount");

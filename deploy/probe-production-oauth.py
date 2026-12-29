@@ -64,14 +64,14 @@ try:
  tokens.extend(rotations);assert len({r['access_token'] for r in rotations})==1 and len({r['refresh_token'] for r in rotations})==1;print('four_concurrent_refreshes_same_pair=PASS',flush=True)
  if args.restart_service:restart();print('restart_with_rotated_tokens=PASS',flush=True)
  retry=token(dict(grant_type='refresh_token',refresh_token=first['refresh_token']));tokens.append(retry);assert retry['access_token']==rotations[0]['access_token'] and retry['refresh_token']==rotations[0]['refresh_token'];print('lost_refresh_response_retry_after_restart=PASS',flush=True)
- for alias,ws in [('gateway','ws_bb3eee589b'),('swy1','ws_0ec6c54866dfa95ee99b')]:
+ for alias,ws in [('gateway',os.environ["SYNREX_GATEWAY_WORKSPACE"]),('coordinator',os.environ["SYNREX_OWNER_WORKSPACE"])]:
   result=rpc(retry['access_token'],'tools/call',{'name':'exec_command','arguments':{'workspaceId':ws,'cmd':'hostname'}});assert not result.get('isError'),alias+' route failed: '+json.dumps(result.get('content',[]))[:800];assert result.get('structuredContent',{}).get('running') is not True,alias+' command still running';print('routed_exec_'+alias+'=PASS',flush=True)
  if args.worker_disconnect_test:
   def remote(command):
-   subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=6','swy@192.168.5.9','export XDG_RUNTIME_DIR=/run/user/$(id -u); '+command],check=True,stdout=subprocess.DEVNULL)
-  remote('systemd-run --user --on-active=160s --unit=devspace-recovery-relay-restore /usr/bin/systemctl --user start devspace-swy1-lan-tunnel.service')
+   subprocess.run(['ssh','-o','BatchMode=yes','-o','ConnectTimeout=6',os.environ['SYNREX_GATEWAY_SSH'],'export XDG_RUNTIME_DIR=/run/user/$(id -u); '+command],check=True,stdout=subprocess.DEVNULL)
+  remote('systemd-run --user --on-active=160s --unit=devspace-recovery-relay-restore /usr/bin/systemctl --user start devspace-coordinator-lan-tunnel.service')
   try:
-   remote('systemctl --user stop devspace-swy1-lan-tunnel.service')
+   remote('systemctl --user stop devspace-coordinator-lan-tunnel.service')
    for i in range(13):
     time.sleep(10)
     assert request('/healthz',local=True)[0]==200
@@ -79,17 +79,17 @@ try:
    db=sqlite3.connect('file:'+args.state+'/devspace.sqlite?mode=ro',uri=True)
    health=db.execute("select health from execution_nodes where alias='gateway'").fetchone()[0];db.close()
    assert health=='offline','gateway health did not reach offline';print('worker_health_offline=PASS',flush=True)
-   result=rpc(retry['access_token'],'tools/call',{'name':'exec_command','arguments':{'workspaceId':'ws_0ec6c54866dfa95ee99b','cmd':'hostname'}})
+   result=rpc(retry['access_token'],'tools/call',{'name':'exec_command','arguments':{'workspaceId':os.environ["SYNREX_OWNER_WORKSPACE"],'cmd':'hostname'}})
    assert not result.get('isError');print('core_exec_with_worker_offline=PASS',flush=True)
   finally:
-   remote('systemctl --user start devspace-swy1-lan-tunnel.service')
+   remote('systemctl --user start devspace-coordinator-lan-tunnel.service')
   for _ in range(30):
    db=sqlite3.connect('file:'+args.state+'/devspace.sqlite?mode=ro',uri=True)
    health=db.execute("select health from execution_nodes where alias='gateway'").fetchone()[0];db.close()
    if health=='online':break
    time.sleep(1)
   assert health=='online';print('worker_automatic_reconnect=PASS',flush=True)
-  result=rpc(retry['access_token'],'tools/call',{'name':'exec_command','arguments':{'workspaceId':'ws_bb3eee589b','cmd':'hostname'}})
+  result=rpc(retry['access_token'],'tools/call',{'name':'exec_command','arguments':{'workspaceId':os.environ["SYNREX_GATEWAY_WORKSPACE"],'cmd':'hostname'}})
   assert not result.get('isError');print('worker_exec_after_reconnect=PASS',flush=True)
  assert request('/mcp')[0]==401;print('unauthenticated_mcp=401 PASS',flush=True)
 finally:

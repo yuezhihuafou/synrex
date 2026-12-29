@@ -4,7 +4,7 @@
 
 1. **Open source:** `DevSpace_Original_v1_0_8`, Waishnav/devspace tag `v1.0.8`, Git `fe712e2`.
 2. **Intermediate:** `Dev_Baseline_T1_T5`, isolated October 20 `20261020-synrex-perf-v1`, already modified Synrex-derived code.
-3. **Current:** `Synrex`, swy1 immutable production `20261022-synrex-v1-recovery-3367d6a`, Git `3367d6a`.
+3. **Current:** `Synrex`, coordinator immutable production `20261022-synrex-v1-recovery-3367d6a`, Git `3367d6a`.
 
 This compares **three different generations**, not three configurations of one unchanged repository. Product features unavailable upstream are recorded as structural capability differences, *not* upstream failures on a deliberately impossible task. Current GPT mode, exact hidden model effort, token use and internal model time were not supplied by the host.
 
@@ -92,7 +92,7 @@ The upstream `v1.0.8` Git tree did not contain `src/multinode/router.ts`, `src/w
 | --- | --- | --- | --- |
 | Workspaces / read / edit / shell | Available and exercised | Available and exercised | Available and exercised |
 | Retain shell task ID through service restart | Original process session lost | Observed success | Observed success |
-| Multiple execution peers | Not included in original source | Later-generation architecture | swy1/gateway observed online, tool contract 17/17 in earlier live checks |
+| Multiple execution peers | Not included in original source | Later-generation architecture | coordinator/gateway observed online, tool contract 17/17 in earlier live checks |
 | Named cross-chat workflow checkpoints | Not in original source | Part of later-generation interface | Actual chat-to-chat checkpoint recovery previously verified |
 | Learning candidate recall / promotion | Not in original source | Later-generation interface | Mechanism benchmark prior run 2/2 passed; impact on true GPT task outcomes **not yet proven** |
 | Architecture boundary checking | Not in original source | Later-generation interface | Prior 6-case engine fixture: 4 correct blocks, 2 correct allows, no false-positive in those cases |

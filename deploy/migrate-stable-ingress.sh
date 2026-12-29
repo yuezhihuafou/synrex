@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time swy1 :7676 owner handover to a persistent local reverse proxy.
+# One-time coordinator :7676 owner handover to a persistent local reverse proxy.
 # Run as a detached user systemd transient unit, NEVER through the MCP Core.
 # Subsequent releases use activate-owner-release.sh, not this migration script.
 set -euo pipefail
@@ -21,7 +21,7 @@ had_previous=false
 unit_enabled=false
 old_copy="$backup_root/legacy-pre-stable-ingress-dropin.conf"
 receipt="$backup_root/stable-ingress-cutover.json"
-node=/home/swy/.nvm/versions/node/v22.22.2/bin/node
+node=$(command -v node)
 
 write_receipt() {
   local result="$1"
@@ -93,13 +93,13 @@ fi
 test "$(curl -fsS --max-time 3 http://127.0.0.1:7676/healthz)" = '{"ok":true,"name":"devspace"}'
 curl -fsS --max-time 10 \
   https://devspace.yuezhihuafou.dpdns.org/.well-known/oauth-authorization-server >/dev/null
-python3 "$candidate/scripts/synrex-p0.py" network --node swy1 --probe \
+python3 "$candidate/scripts/synrex-p0.py" network --node coordinator --probe \
   --manifest "$candidate/config/ops/network-topology.json" \
   >"$backup_root/stable-ingress-network-before.json"
 python3 - "$backup_root/stable-ingress-network-before.json" <<'PY'
 import json,sys
 doc=json.load(open(sys.argv[1]))
-critical={"swy1-core","swy1-cloudflare-metrics"}
+critical={"coordinator-core","coordinator-cloudflare-metrics"}
 problems=[x for x in doc["endpoints"] if x["id"] in critical and x["status"]!="ok"]
 assert not doc["manifestConflicts"] and not problems, "legacy ingress topology is not healthy"
 PY
@@ -148,13 +148,13 @@ import json,sys
 doc=json.load(open(sys.argv[1]))
 assert str(doc.get("issuer","")).rstrip("/")=="https://devspace.yuezhihuafou.dpdns.org"
 PY
-python3 "$candidate/scripts/synrex-p0.py" network --node swy1 --stable-ingress --probe \
+python3 "$candidate/scripts/synrex-p0.py" network --node coordinator --stable-ingress --probe \
   --manifest "$candidate/config/ops/network-topology.json" \
   >"$backup_root/stable-ingress-network-after.json"
 python3 - "$backup_root/stable-ingress-network-after.json" <<'PY'
 import json,sys
 doc=json.load(open(sys.argv[1]))
-critical={"swy1-core","swy1-stable-ingress","swy1-cloudflare-metrics"}
+critical={"coordinator-core","coordinator-stable-ingress","coordinator-cloudflare-metrics"}
 problems=[x for x in doc["endpoints"] if x["id"] in critical and x["status"]!="ok"]
 assert not doc["manifestConflicts"] and not problems, "stable ingress layout is not healthy"
 PY

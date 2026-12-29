@@ -13,7 +13,7 @@
   completion mailbox, final barrier and checkpoint recovery passed.
 - Owner-state backup: `backups/efficiency-20261022/owner-20261021T164537458691Z`.
 - Activation: systemd unit `synrex-efficiency-v1-owner-switch.service`;
-  `OWNER_RELEASE_ACTIVATED`. swy1 running pinned candidate, health response
+  `OWNER_RELEASE_ACTIVATED`. coordinator running pinned candidate, health response
   `{"ok":true,"name":"devspace"}`, NRestarts=0; owner SQLite quick_check=ok.
 - Nodes: gateway online and its existing independent service active; Windows
   offline. Gateway was not restarted for this backward-compatible protocol

@@ -2,7 +2,7 @@
 
 ## Observed deployment
 
-- swy1: single-owner coordinator / public ingress, pinned 0.4.3 (3675587).
+- coordinator: single-owner coordinator / public ingress, pinned 0.4.3 (3675587).
 - RTX 4090 PC: execution peer and separate OAuth owner, each pinned 0.4.3 (3675587).
 - gateway: independent older execution build reporting 0.1.0.
 - Windows: 0.4.2 execution peer and separate 0.4.3 owner. The execution node
@@ -60,7 +60,7 @@ diagnostic redaction, and nonfatal telemetry. A clean-source full regression,
 package build, isolated MCP/OAuth smoke, backups, and release provenance checks
 are required before switching production.
 
-swy1's stable ingress, OAuth identity, database, existing backup and rollback
+coordinator's stable ingress, OAuth identity, database, existing backup and rollback
 must be preserved. PC peer and PC standalone owner are independent deployments.
 gateway's older build and inaccessible Windows peer require separate staged
 compatibility checks. The physical network, host sleep, third-party edge,

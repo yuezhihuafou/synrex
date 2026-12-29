@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 CANONICAL_ORIGIN = "https://github.com/yuezhihuafou/synrex.git"
-RELEASE_ROOT = Path("/home/swy/services/devspace/releases")
+RELEASE_ROOT = Path.home() / "services/devspace/releases"
 
 
 class ReleaseProvenanceError(RuntimeError):
@@ -92,7 +92,7 @@ def validate_candidate(repo, candidate, main_sha, active_sha):
 
 def live_active_manifest():
     cmd = command("systemctl", "--user", "show", "devspace.service", "-p", "ExecStart")
-    matches = re.findall(r"(/home/swy/services/devspace/releases/[^\s;]+?)/dist/cli\.js", cmd)
+    matches = re.findall(r"(" + re.escape(str(RELEASE_ROOT)) + r"/[^\s;]+?)/dist/cli\.js", cmd)
     if len(matches) != 1:
         raise ReleaseProvenanceError("Unable to identify exactly one active pinned release")
     release = Path(matches[0]).resolve()
@@ -124,7 +124,7 @@ def current_main(repo):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", default="/home/swy/DevSpace")
+    parser.add_argument("--repo", default=str(Path.home() / "DevSpace"))
     parser.add_argument("--candidate", required=True)
     args = parser.parse_args()
     try:

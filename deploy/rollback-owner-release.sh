@@ -7,7 +7,7 @@ set -euo pipefail
 backup=${1:?Usage: rollback-owner-release.sh <private-rollback-receipts-directory>}
 service=devspace.service
 ingress=synrex-ingress.service
-release_root=/home/swy/services/devspace/releases
+release_root=${HOME}/services/devspace/releases
 dropin="$HOME/.config/systemd/user/$service.d/90-owner-pinned-release.conf"
 lockdir="$HOME/.local/state/synrex"
 mkdir -p "$lockdir" "$backup"
@@ -21,7 +21,7 @@ systemctl --user is-active --quiet "$service"
 systemctl --user is-active --quiet "$ingress"
 systemctl --user is-active --quiet cloudflared-devspace.service
 test -f "$dropin"
-current_exe=$(systemctl --user show "$service" -p ExecStart | grep -oE '/home/swy/services/devspace/releases/[^ ;]+/dist/cli.js' | head -1)
+current_exe=$(systemctl --user show "$service" -p ExecStart | grep -oE "/[^ ;]+/services/devspace/releases/[^ ;]+/dist/cli.js" | head -1)
 test -n "$current_exe"
 current=${current_exe%/dist/cli.js}
 test -f "$current/release-manifest.json"
@@ -121,7 +121,7 @@ cat >"$dropin.tmp" <<EOF
 [Service]
 ExecStart=
 Environment=SYNREX_CORE_LISTEN_PORT=7677
-ExecStart=/home/swy/.nvm/versions/node/v22.22.2/bin/node $target/dist/cli.js serve
+ExecStart=$(command -v node) $target/dist/cli.js serve
 EOF
 mv -f "$dropin.tmp" "$dropin"
 systemctl --user daemon-reload

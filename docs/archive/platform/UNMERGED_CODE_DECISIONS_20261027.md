@@ -8,7 +8,7 @@ and historical experiment data remain outside this code review's write scope.
 ## Evidence and earlier acceptance constraints
 
 The review joins the two host inventories
-(`~/.local/state/synrex/convergence-20261027/{swy1,gateway}-worktrees-current.tsv`),
+(`~/.local/state/synrex/convergence-20261027/{coordinator,gateway}-worktrees-current.tsv`),
 file-level inspection, `git cherry` patch equivalence, existing tests,
 `docs/platform/CONVERSATION_WIP_INTEGRATION_REVIEW_20261027.md` and relevant
 prior-conversation summaries. Chat summaries establish **intent**, not an
@@ -43,7 +43,7 @@ Production and Git refs were rechecked; at decision time both pointed to
    claim ChatGPT received the result, nor that the user goal succeeded. Add
    isolated diagnostic and Console label tests. Keep the existing event
    recorder, owner Console and stable ingress unchanged.
-2. **swy1 `DevSpace-9dd8e068` / Release consistency checks:** The current
+2. **coordinator `DevSpace-9dd8e068` / Release consistency checks:** The current
    production-safe `active-console-snapshot.mjs` already resolves the
    active immutable Core from systemd, with manifest/build matching. Import
    its **missing test scenarios**: active/failed Core, missing pinned command,
@@ -55,7 +55,7 @@ Production and Git refs were rechecked; at decision time both pointed to
 Both changes are additive to already implemented behavior. The old reports
 and scripts themselves remain in their original worktrees for provenance.
 
-## swy1: 16 WIP worktrees
+## coordinator: 16 WIP worktrees
 
 | Worktree | Decision | Source reason |
 |---|---|---|
@@ -76,7 +76,7 @@ and scripts themselves remain in their original worktrees for provenance.
 | `7d956279-6d530463` | DUP / preserve | Same four fixture SHA-256 digests; no deletion while session/experiment ownership persists. |
 | `19817826-7e5912be` | DUP / preserve | Same four fixture SHA-256 digests; upstream comparison variant. |
 
-## swy1: 12 clean worktrees with unique Git ancestry
+## coordinator: 12 clean worktrees with unique Git ancestry
 
 | Worktree | Decision | Evidence |
 |---|---|---|

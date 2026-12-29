@@ -16,7 +16,7 @@ with unknown segments shown explicitly rather than inferred from RTT.
 | Runtime | startRuntimeSampler | RSS/heap/CPU, event loop/GC, active tool count; 10-second samples |
 | System | separate OTel Collector hostmetrics | CPU/disk/network/PID, local bounded OTLP archive |
 | TCP/Tunnel | network-observer | host TCP RTT/retrans counters and allowlisted journal events; connection-level only |
-| Optional peer mirror | peer-snapshot timer on swy1 | bounded recent gateway metadata; marked stale after 2 minutes |
+| Optional peer mirror | peer-snapshot timer on coordinator | bounded recent gateway metadata; marked stale after 2 minutes |
 | Browser | owner-authenticated /console | read-only snapshots/trace lookup; no ChatGPT internal instrumentation |
 
 Distinguish a completed tool, HTTP response flush, SSE close and actual
@@ -28,13 +28,13 @@ durations may overlap: compute critical paths from causality, not by summation.
 See `deploy/observability/README.md` for the configuration, pinned
 `otelcol-contrib` package and systemd examples. Per-node storage:
 
-- swy1: `~/.local/share/devspace-cutover-20261018/observability`
+- coordinator: `~/.local/share/devspace-cutover-20261018/observability`
 - gateway: `~/.local/share/devspace/observability`
 
 Each node runs `synrex-otelcol.service` and
 `synrex-network-observer.service` plus `synrex-archive-index.service`,
 independent of `devspace.service`.
-swy1 also runs `synrex-peer-snapshot.timer` as a non-authoritative mirror.
+coordinator also runs `synrex-peer-snapshot.timer` as a non-authoritative mirror.
 Check with:
 
 ```sh
@@ -69,7 +69,7 @@ not remotely forced.
 The producer emits standards-shaped OTLP spans over loopback HTTP
 `127.0.0.1:14318/v1/traces`, buffered and bounded. A rejected exporter
 increments `otelSpanDropped`; the JSONL phase events remain a separate
-fallback. The arbitrary local port 4318 was already in use on swy1 and is
+fallback. The arbitrary local port 4318 was already in use on coordinator and is
 intentionally not overridden.
 
 For actual independent service overhead experiments, run
